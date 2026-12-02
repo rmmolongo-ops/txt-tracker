@@ -63,19 +63,23 @@ function InviteLink({ club, code }) {
   )
 }
 
-function ClubRow({ club, onRenew }) {
+function ClubRow({ club, onRenew, onDelete }) {
   const status = inviteStatus(club)
   const { label, color } = statusInfo(status)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const inv = club.invitation
+  // Supprimer un club détacherait ses équipes : réservé aux clubs vides (créés par erreur, jamais ouverts…).
+  const canDelete = club.teams.length === 0
 
-  const renew = async () => {
+  const run = async (action) => {
     setBusy(true); setError(null)
-    const message = await onRenew(club.id)
+    const message = await action(club.id)
     if (message) setError(message)
     setBusy(false)
   }
+  const renew = () => run(onRenew)
 
   return (
     <div style={{ background: C.card, border: '1px solid ' + C.border, borderRadius: 14, padding: 16, display: 'grid', gap: 10 }}>
@@ -106,7 +110,21 @@ function ClubRow({ club, onRenew }) {
           {busy ? 'Génération…' : status === 'admin' || status === 'utilise' ? 'Inviter un autre administrateur' : 'Générer un nouveau lien'}
         </button>
         {status === 'attente' && <span style={{ fontSize: 12, color: C.muted }}>Le lien actuel cessera de fonctionner.</span>}
+        {canDelete && !confirmDelete && (
+          <button style={{ ...btn(false), marginLeft: 'auto', color: C.red, borderColor: C.red + '60' }} disabled={busy} onClick={() => setConfirmDelete(true)}>Supprimer le club</button>
+        )}
       </div>
+      {confirmDelete && (
+        <div role="group" aria-label={'Supprimer le club ' + club.name} style={{ background: C.red + '12', border: '1px solid ' + C.red + '50', borderRadius: 10, padding: 12, display: 'grid', gap: 10 }}>
+          <div style={{ fontSize: 13 }}>
+            Supprimer définitivement « {club.name} » ? Ses administrateurs et ses liens d'invitation sont retirés. Cette action est irréversible.
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button style={btn(false)} disabled={busy} onClick={() => setConfirmDelete(false)}>Annuler</button>
+            <button style={{ ...btn(true), background: C.red, borderColor: C.red }} disabled={busy} onClick={() => run(onDelete)}>Supprimer définitivement</button>
+          </div>
+        </div>
+      )}
       {error && <ErrorBox message={error} />}
     </div>
   )
@@ -147,6 +165,15 @@ export default function BackofficeClubs() {
     if (error) return error.message
     if (created?.club.id === clubId) setCreated(null) // l'ancien lien affiché en haut n'est plus valable
     await load()
+    return null
+  }
+
+  const remove = async (clubId) => {
+    const { data, error } = await supabase.from('clubs').delete().eq('id', clubId).select('id')
+    if (error) return error.message
+    if (!data?.length) return 'Suppression refusée'
+    if (created?.club.id === clubId) setCreated(null)
+    setClubs(prev => prev.filter(c => c.id !== clubId))
     return null
   }
 
@@ -191,7 +218,7 @@ export default function BackofficeClubs() {
         actions={<input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Rechercher un club ou un responsable…" aria-label="Rechercher un club ou un responsable" style={{ ...searchInputStyle, flex: '0 1 320px' }} />}>
         {visible.length === 0 && <div style={{ color: C.muted, fontSize: 14 }}>{clubs.length ? 'Aucun résultat.' : 'Aucun club pour le moment.'}</div>}
         <div style={{ display: 'grid', gap: 12 }}>
-          {visible.map(club => <ClubRow key={club.id} club={club} onRenew={renew} />)}
+          {visible.map(club => <ClubRow key={club.id} club={club} onRenew={renew} onDelete={remove} />)}
         </div>
       </Section>
     </div>

@@ -23,6 +23,13 @@ jest.mock('../../lib/supabase', () => ({
       if (name === 'backoffice_renew_club_admin_invite') return Promise.resolve({ data: 'CODE456', error: null })
       return Promise.resolve({ data: null })
     },
+    from: (table) => ({
+      delete: () => ({
+        eq: (col, id) => ({
+          select: () => { mockCalls.push({ name: 'delete', args: { table, id } }); return Promise.resolve({ data: [{ id }], error: null }) },
+        }),
+      }),
+    }),
   },
 }))
 
@@ -116,6 +123,25 @@ test('liste : suivi par club et nouveau lien quand le précédent a expiré', as
 
   await act(async () => { buttonWithText('Générer un nouveau lien').click() })
   expect(mockCalls.filter(c => c.name === 'backoffice_renew_club_admin_invite').map(c => c.args)).toEqual([{ p_club_id: 'c2' }])
+})
+
+test('suppression : seulement un club sans équipe, après confirmation', async () => {
+  mockClubs = [
+    club({ id: 'c1', name: 'FO Plaisir', teams: [{ id: 't1' }] }),
+    club({ id: 'c2', name: 'Club Erreur', responsable: 'Paul Durand' }),
+  ]
+  await render(<BackofficeClubs />)
+  const deleteButtons = () => [...container.querySelectorAll('button')].filter(b => b.textContent === 'Supprimer le club')
+  expect(deleteButtons()).toHaveLength(1) // pas sur FO Plaisir, qui a une équipe
+
+  await act(async () => { deleteButtons()[0].click() })
+  expect(mockCalls.some(c => c.name === 'delete')).toBe(false)
+  expect(container.textContent).toContain('irréversible')
+
+  await act(async () => { buttonWithText('Supprimer définitivement').click() })
+  expect(mockCalls.filter(c => c.name === 'delete').map(c => c.args)).toEqual([{ table: 'clubs', id: 'c2' }])
+  expect(container.textContent).not.toContain('Club Erreur')
+  expect(container.textContent).toContain('FO Plaisir')
 })
 
 test('recherche par club ou par responsable', async () => {

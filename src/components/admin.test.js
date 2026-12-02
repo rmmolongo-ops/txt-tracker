@@ -35,8 +35,8 @@ const kenji = {
 const baseProps = {
   addManagedPlayer: jest.fn(), addingManagedPlayer: false, adminData: [kenji], adminDeleteMesure: jest.fn(() => Promise.resolve(true)),
   adminError: null, adminLoading: false, adminManagedPlayers: [], adminView: 'overview', clubs: [{ id: 'c1', name: 'FO Plaisir' }],
-  coachRosterData: [], createClub: jest.fn(() => Promise.resolve(true)), createTeam: jest.fn(() => Promise.resolve(true)),
-  deleteClub: jest.fn(), deleteManagedPlayer: jest.fn(), deleteTeam: jest.fn(), deleteUserAccount: jest.fn(() => Promise.resolve(true)),
+  coachRosterData: [], createTeam: jest.fn(() => Promise.resolve(true)),
+  deleteManagedPlayer: jest.fn(), deleteTeam: jest.fn(), deleteUserAccount: jest.fn(() => Promise.resolve(true)),
   isAdmin: true, isMobile: false, loadAdminOverview: jest.fn(), loadAdminTeamDetail: jest.fn(), managedPlayerDraft: { prenom: '', nom: '', poste1: '' }, managedPlayers: [],
   openFiche: jest.fn(), renderProgrammeCatalog: () => null, resendConfirmation: jest.fn(() => Promise.resolve()), selectedAdminTeam: null,
   setAddingManagedPlayer: jest.fn(), setAdminView: jest.fn(), setEditingProg: jest.fn(), setEditingProgramId: jest.fn(),
@@ -48,6 +48,13 @@ test('vue d’ensemble : joueurs sans équipe listés', async () => {
   await render(<AdminScreen {...baseProps} />)
   expect(container.textContent).toContain('Sans équipe (1)')
   expect(container.textContent).toContain('Kenji')
+})
+
+test('plus de création ni de suppression de club ici : renvoi vers le back-office', async () => {
+  await render(<AdminScreen {...baseProps} />)
+  expect(container.querySelector('input[placeholder="Nom du club..."]')).toBeNull()
+  expect(container.querySelector('[aria-label^="Supprimer le club"]')).toBeNull()
+  expect(container.querySelector('a[href="/backoffice"]').textContent).toContain('Création et suivi des clubs')
 })
 
 test('créer une équipe : envoie le nom saisi puis vide le champ', async () => {

@@ -748,24 +748,7 @@ export default function App({ user, onSignOut, teamJoinCode, clubInviteCode, the
     }
   }
 
-  const createClub = async (name) => {
-    const { data, error } = await supabase.from('clubs').insert({ name }).select().single()
-    if (data) {
-      setClubs(prev => [...prev, data].sort((a, b) => a.name.localeCompare(b.name)))
-      showToast('✅ Club ajouté !')
-      // Le premier administrateur du club est invité par le super admin dès la création.
-      if (isAdmin) await createClubInvite(data.id, 'admin', data.name)
-      return true
-    }
-    if (error) showToast('❌ ' + error.message)
-    return false
-  }
-
-  const deleteClub = async (clubId) => {
-    await supabase.from('clubs').delete().eq('id', clubId)
-    setClubs(prev => prev.filter(c => c.id !== clubId))
-    showToast('🗑️ Club supprimé')
-  }
+  // Création et suppression des clubs : dans le back-office (/backoffice, onglet Clubs).
 
   // Rattache/détache une équipe à un club (clubId vide = détache). Utilisé pour les équipes
   // dont le backfill de la migration multi-tenant n'a pas pu déduire le club automatiquement.
@@ -1318,7 +1301,7 @@ export default function App({ user, onSignOut, teamJoinCode, clubInviteCode, the
         <AdminScreen kpiCatalog={kpiCatalog} kpisForTeam={kpisForTeam}
           addManagedPlayer={addManagedPlayer} addingManagedPlayer={addingManagedPlayer} adminData={adminData} adminDeleteMesure={adminDeleteMesure} adminError={adminError}
           adminLoading={adminLoading} adminManagedPlayers={adminManagedPlayers} adminView={adminView} assignTeamClub={assignTeamClub} clubInvites={clubInvites} clubMembers={clubMembers} clubs={clubs} coachRosterData={coachRosterData}
-          createClub={createClub} createClubInvite={createClubInvite} createTeam={createTeam} deleteClub={deleteClub} deleteManagedPlayer={deleteManagedPlayer} deleteTeam={deleteTeam}
+          createClubInvite={createClubInvite} createTeam={createTeam} deleteManagedPlayer={deleteManagedPlayer} deleteTeam={deleteTeam}
           deleteUserAccount={deleteUserAccount} isAdmin={isAdmin} isClubManager={isClubManager} isMobile={isMobile} loadAdminOverview={loadAdminOverview} loadAdminTeamDetail={loadAdminTeamDetail} managedPlayerDraft={managedPlayerDraft}
           managedPlayers={managedPlayers} myClubId={myClubId} myClubRole={myClubRole} openFiche={openFiche} renderProgrammeCatalog={renderProgrammeCatalog} selectedAdminTeam={selectedAdminTeam}
           setAddingManagedPlayer={setAddingManagedPlayer} setAdminView={setAdminView} setEditingProg={setEditingProg} setEditingProgramId={setEditingProgramId} setManagedPlayerDraft={setManagedPlayerDraft}

@@ -20,8 +20,8 @@ const CLUB_INVITE_ROLES = [
 
 export default function AdminScreen({
   addManagedPlayer, addingManagedPlayer, adminData, adminDeleteMesure, adminError, adminLoading,
-  adminManagedPlayers, adminView, assignTeamClub, clubInvites = [], clubMembers = [], clubs, coachRosterData, createClub, createClubInvite, createTeam,
-  deleteClub, deleteManagedPlayer, deleteTeam, deleteUserAccount, isAdmin, isClubManager, isMobile,
+  adminManagedPlayers, adminView, assignTeamClub, clubInvites = [], clubMembers = [], clubs, coachRosterData, createClubInvite, createTeam,
+  deleteManagedPlayer, deleteTeam, deleteUserAccount, isAdmin, isClubManager, isMobile,
   loadAdminOverview, loadAdminTeamDetail, managedPlayerDraft, managedPlayers, myClubId, myClubRole, openFiche, renderProgrammeCatalog,
   kpiCatalog = KPI_CONFIG, kpisForTeam = () => KPI_CONFIG,
   selectedAdminTeam, setAddingManagedPlayer, setAdminView, setEditingProg, setEditingProgramId, setManagedPlayerDraft,
@@ -34,9 +34,7 @@ export default function AdminScreen({
   const [deleteConfirm, setDeleteConfirm] = useState(null)
   const [mesureToDelete, setMesureToDelete] = useState(null)
   const [newTeamName, setNewTeamName] = useState('')
-  const [newClubName, setNewClubName] = useState('')
   const [creatingTeam, setCreatingTeam] = useState(false)
-  const [creatingClub, setCreatingClub] = useState(false)
   const [inviteClubId, setInviteClubId] = useState(myClubId || '')
   const [inviteRole, setInviteRole] = useState('coach')
   const [inviteTeamId, setInviteTeamId] = useState('')
@@ -58,13 +56,6 @@ export default function AdminScreen({
     setCreatingTeam(true)
     if (await createTeam(newTeamName.trim())) setNewTeamName('')
     setCreatingTeam(false)
-  }
-
-  const handleCreateClub = async () => {
-    if (!newClubName.trim()) return
-    setCreatingClub(true)
-    if (await createClub(newClubName.trim())) setNewClubName('')
-    setCreatingClub(false)
   }
 
   const handleGenerateInvite = async () => {
@@ -321,7 +312,7 @@ export default function AdminScreen({
           <a href="/backoffice" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, background: C.card, borderRadius: 16, padding: '14px 16px', marginBottom: 20, border: '1px solid ' + C.accent + '50', color: C.text, textDecoration: 'none' }}>
             <span>
               <span style={{ display: 'block', fontWeight: 600, fontSize: 14 }}>Back-office</span>
-              <span style={{ display: 'block', fontSize: 12, color: C.muted, marginTop: 2 }}>Vue globale des clubs, comptes, statistiques et erreurs</span>
+              <span style={{ display: 'block', fontSize: 12, color: C.muted, marginTop: 2 }}>Création et suivi des clubs, comptes, statistiques et erreurs</span>
             </span>
             <span aria-hidden="true" style={{ color: C.accentGlow, fontSize: 18 }}>›</span>
           </a>
@@ -341,35 +332,6 @@ export default function AdminScreen({
             </button>
           </div>
         </div>
-
-        {/* Gérer les clubs (liste proposée à l'inscription) — catalogue plateforme, pas un réglage de club */}
-        {isAdmin && (
-        <div style={{ background: C.card, borderRadius: 16, padding: 16, marginBottom: 20, border: '1px solid ' + C.border }}>
-          <div style={{ fontSize: 13, color: C.muted, fontWeight: 500, marginBottom: 10 }}>Clubs proposés à l'inscription</div>
-          <div style={{ display: 'flex', gap: 8, marginBottom: clubs.length > 0 ? 12 : 0 }}>
-            <input type="text" placeholder="Nom du club..." value={newClubName}
-              onChange={e => setNewClubName(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && handleCreateClub()}
-              style={{ flex: 1, background: C.surface, border: '1px solid ' + C.border, borderRadius: 10, padding: '10px 12px', color: C.text, fontSize: 14, outline: 'none' }} />
-            <button onClick={handleCreateClub} disabled={creatingClub || !newClubName.trim()}
-              style={{ padding: '10px 18px', background: newClubName.trim() ? C.accent : C.surface, color: '#fff', border: 'none', borderRadius: 10, fontWeight: 700, cursor: 'pointer', fontSize: 14, whiteSpace: 'nowrap', opacity: creatingClub ? 0.6 : 1 }}>
-              + Ajouter
-            </button>
-          </div>
-          {clubs.length > 0 && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              {clubs.map(c => (
-                <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 6px 6px 12px', borderRadius: 16, background: C.surface, border: '1px solid ' + C.border, fontSize: 13 }}>
-                  {c.name}
-                  <button onClick={() => deleteClub(c.id)}
-                    aria-label={`Supprimer le club ${c.name}`}
-                    style={{ width: 20, height: 20, borderRadius: '50%', border: 'none', background: 'transparent', color: C.red, cursor: 'pointer', fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>✕</button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-        )}
 
         {/* Vue par club : équipes, membres encadrants, joueurs, invitations en attente.
             Un admin plateforme voit tous les clubs ; un admin/dirigeant de club ne voit
