@@ -66,7 +66,7 @@ test('un compte qui n’est pas super admin voit « Accès refusé », sans aucu
 test('le super admin voit les sections du back-office', async () => {
   mockIsAdmin = true
   await render(<Backoffice user={{ id: 'moi', email: 'ralph@test.fr' }} onSignOut={jest.fn()} />)
-  ;["Vue d'ensemble", 'Comptes', 'Statistiques', 'Signalements', 'Erreurs'].forEach(t => expect(buttonWithText(t)).toBeDefined())
+  ;["Vue d'ensemble", 'Clubs', 'Comptes', 'Statistiques', 'Signalements', 'Erreurs'].forEach(t => expect(buttonWithText(t)).toBeDefined())
 })
 
 test('comptes : les demandes de suppression sont signalées et filtrables, avec la raison', async () => {

@@ -3,6 +3,7 @@ import { supabase } from '../../lib/supabase'
 import { C } from '../../lib/constants'
 import BackofficeOverview from './BackofficeOverview'
 import BackofficeUsers from './BackofficeUsers'
+import BackofficeClubs from './BackofficeClubs'
 import BackofficeStats from './BackofficeStats'
 import BackofficeErrors from './BackofficeErrors'
 import BackofficeReports from './BackofficeReports'
@@ -11,6 +12,7 @@ import BackofficeReports from './BackofficeReports'
 // L'adresse ne protège rien : chaque donnée vient d'une fonction de la base qui vérifie le rôle.
 const TABS = [
   { id: 'vue', label: "Vue d'ensemble" },
+  { id: 'clubs', label: 'Clubs' },
   { id: 'comptes', label: 'Comptes' },
   { id: 'stats', label: 'Statistiques' },
   { id: 'signalements', label: 'Signalements' },
@@ -71,6 +73,7 @@ export default function Backoffice({ user, onSignOut }) {
       </header>
       <main style={{ maxWidth: 1200, margin: '0 auto', padding: 20 }}>
         {tab === 'vue' && <BackofficeOverview />}
+        {tab === 'clubs' && <BackofficeClubs />}
         {tab === 'comptes' && <BackofficeUsers currentUserId={user.id} />}
         {tab === 'stats' && <BackofficeStats />}
         {tab === 'signalements' && <BackofficeReports />}

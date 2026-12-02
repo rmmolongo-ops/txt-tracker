@@ -47,7 +47,10 @@ export default function BackofficeOverview() {
           {visible.map(club => (
             <div key={club.id || 'sans-club'} style={{ background: C.card, border: '1px solid ' + C.border, borderRadius: 14, overflow: 'hidden' }}>
               <div style={{ padding: '14px 16px', borderBottom: '1px solid ' + C.border, display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                <div style={{ fontWeight: 600, fontSize: 16 }}>{club.name}</div>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 16 }}>{club.name}</div>
+                  {club.responsable && <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>Responsable : {club.responsable}</div>}
+                </div>
                 <div style={{ fontSize: 13, color: C.muted }}>
                   {club.teams.length} équipe{club.teams.length !== 1 ? 's' : ''} · Administrateur{club.admins.length > 1 ? 's' : ''} : {club.admins.length ? club.admins.join(', ') : <span style={{ color: C.gold }}>aucun</span>}
                 </div>

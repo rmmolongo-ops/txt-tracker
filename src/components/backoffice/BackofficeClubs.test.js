@@ -1,0 +1,127 @@
+// Rendu React direct (sans Testing Library) : act() est nécessaire autour de root.render.
+/* eslint-disable testing-library/no-unnecessary-act */
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import BackofficeClubs, { inviteStatus, inviteMessage } from './BackofficeClubs'
+
+const inOneDay = new Date(Date.now() + 20 * 3600 * 1000).toISOString()
+const yesterday = new Date(Date.now() - 24 * 3600 * 1000).toISOString()
+
+// Fonctions simples (pas jest.fn) : la config CRA remet les mocks à zéro entre les tests.
+const mockCalls = []
+let mockClubs = []
+let mockCreateError = null
+jest.mock('../../lib/supabase', () => ({
+  supabase: {
+    rpc: (name, args) => {
+      mockCalls.push({ name, args })
+      if (name === 'backoffice_clubs') return Promise.resolve({ data: mockClubs })
+      if (name === 'backoffice_create_club') {
+        if (mockCreateError) return Promise.resolve({ data: null, error: { message: mockCreateError } })
+        return Promise.resolve({ data: { club_id: 'c-new', code: 'CODE123' }, error: null })
+      }
+      if (name === 'backoffice_renew_club_admin_invite') return Promise.resolve({ data: 'CODE456', error: null })
+      return Promise.resolve({ data: null })
+    },
+  },
+}))
+
+const club = (over) => ({ id: 'c1', name: 'FO Plaisir', responsable: 'Jean Dupont', created_at: '2026-11-01T10:00:00Z', admins: [], invitation: null, teams: [], ...over })
+
+let container, root
+beforeEach(() => {
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+  mockCalls.length = 0
+  mockCreateError = null
+  mockClubs = []
+})
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+})
+
+const render = async (el) => { await act(async () => { root.render(el) }) }
+const buttonWithText = (txt) => [...container.querySelectorAll('button')].find(b => b.textContent.includes(txt))
+const typeIn = async (input, value) => {
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+  await act(async () => { setter.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })) })
+}
+
+test('état du lien administrateur : inscrit, en attente, utilisé, expiré, aucun', () => {
+  expect(inviteStatus(club({ admins: ['Jean Dupont'] }))).toBe('admin')
+  expect(inviteStatus(club({ invitation: { code: 'X', expires_at: inOneDay } }))).toBe('attente')
+  expect(inviteStatus(club({ invitation: { code: null, used_at: yesterday, expires_at: inOneDay } }))).toBe('utilise')
+  expect(inviteStatus(club({ invitation: { code: null, expires_at: yesterday } }))).toBe('expire')
+  expect(inviteStatus(club())).toBe('aucun')
+})
+
+test('le message à envoyer nomme le responsable, le club, le lien et ses limites', () => {
+  const msg = inviteMessage(club(), 'ABC')
+  expect(msg).toContain('Bonjour Jean Dupont')
+  expect(msg).toContain('FO Plaisir')
+  expect(msg).toContain('/?club_invite=ABC')
+  expect(msg).toContain('24 heures')
+})
+
+test('création : nom et responsable obligatoires, puis le lien administrateur est affiché', async () => {
+  await render(<BackofficeClubs />)
+  expect(container.textContent).toContain('Aucun club pour le moment')
+  const submit = () => buttonWithText('Créer le club')
+  expect(submit().disabled).toBe(true)
+
+  const [nameInput, respInput] = container.querySelectorAll('form input')
+  await typeIn(nameInput, '  AS Meudon ')
+  expect(submit().disabled).toBe(true) // responsable manquant
+  await typeIn(respInput, 'Marie Martin')
+  await act(async () => { submit().click() })
+
+  expect(mockCalls.find(c => c.name === 'backoffice_create_club').args).toEqual({ p_name: 'AS Meudon', p_responsable: 'Marie Martin' })
+  expect(container.textContent).toContain('Club « AS Meudon » créé. Envoie ce lien à Marie Martin')
+  expect(container.querySelector('input[readonly]').value).toContain('/?club_invite=CODE123')
+  expect(nameInput.value).toBe('') // formulaire vidé
+  // la liste est rechargée après la création
+  expect(mockCalls.filter(c => c.name === 'backoffice_clubs')).toHaveLength(2)
+})
+
+test('création refusée par la base (nom déjà pris) : message affiché, formulaire conservé', async () => {
+  mockCreateError = 'Un club porte déjà ce nom : FO Plaisir'
+  await render(<BackofficeClubs />)
+  const [nameInput, respInput] = container.querySelectorAll('form input')
+  await typeIn(nameInput, 'FO Plaisir')
+  await typeIn(respInput, 'Jean Dupont')
+  await act(async () => { buttonWithText('Créer le club').click() })
+  expect(container.querySelector('[role="alert"]').textContent).toContain('Un club porte déjà ce nom')
+  expect(nameInput.value).toBe('FO Plaisir')
+})
+
+test('liste : suivi par club et nouveau lien quand le précédent a expiré', async () => {
+  mockClubs = [
+    club({ id: 'c1', name: 'FO Plaisir', admins: ['Jean Dupont'] }),
+    club({ id: 'c2', name: 'AS Meudon', responsable: 'Marie Martin', invitation: { code: 'PENDING', created_at: yesterday, expires_at: inOneDay } }),
+    club({ id: 'c3', name: 'US Ivry', responsable: 'Paul Durand', invitation: { code: null, created_at: yesterday, expires_at: yesterday } }),
+    { id: null, name: 'Sans club', admins: [], teams: [{ id: 't9' }] }, // pseudo-club : pas dans cette liste
+  ]
+  await render(<BackofficeClubs />)
+  expect(container.textContent).toContain('Clubs (3) · 2 à suivre')
+  expect(container.textContent).not.toContain('Sans club')
+  expect(container.textContent).toContain('Administrateur inscrit')
+  expect(container.textContent).toContain('Invitation en attente')
+  expect(container.textContent).toContain('Lien expiré')
+  // le lien encore valide est affiché, pas celui qui a expiré
+  const links = [...container.querySelectorAll('input[readonly]')].map(i => i.value)
+  expect(links).toHaveLength(1)
+  expect(links[0]).toContain('club_invite=PENDING')
+
+  await act(async () => { buttonWithText('Générer un nouveau lien').click() })
+  expect(mockCalls.filter(c => c.name === 'backoffice_renew_club_admin_invite').map(c => c.args)).toEqual([{ p_club_id: 'c2' }])
+})
+
+test('recherche par club ou par responsable', async () => {
+  mockClubs = [club({ id: 'c1', name: 'FO Plaisir' }), club({ id: 'c2', name: 'AS Meudon', responsable: 'Marie Martin' })]
+  await render(<BackofficeClubs />)
+  await typeIn(container.querySelector('input[type="search"]'), 'marie')
+  expect(container.textContent).toContain('AS Meudon')
+  expect(container.textContent).not.toContain('FO Plaisir')
+})
