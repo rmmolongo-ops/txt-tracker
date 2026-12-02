@@ -2,7 +2,7 @@
 /* eslint-disable testing-library/no-unnecessary-act */
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import BackofficeClubs, { inviteStatus, inviteMessage } from './BackofficeClubs'
+import BackofficeClubs, { inviteStatus, inviteMessage, onboardingSteps } from './BackofficeClubs'
 
 const inOneDay = new Date(Date.now() + 20 * 3600 * 1000).toISOString()
 const yesterday = new Date(Date.now() - 24 * 3600 * 1000).toISOString()
@@ -24,6 +24,11 @@ jest.mock('../../lib/supabase', () => ({
       return Promise.resolve({ data: null })
     },
     from: (table) => ({
+      update: (changes) => ({
+        eq: (col, id) => ({
+          select: () => { mockCalls.push({ name: 'update', args: { table, id, changes } }); return Promise.resolve({ data: [{ id }], error: null }) },
+        }),
+      }),
       delete: () => ({
         eq: (col, id) => ({
           select: () => { mockCalls.push({ name: 'delete', args: { table, id } }); return Promise.resolve({ data: [{ id }], error: null }) },
@@ -111,7 +116,8 @@ test('liste : suivi par club et nouveau lien quand le précédent a expiré', as
     { id: null, name: 'Sans club', admins: [], teams: [{ id: 't9' }] }, // pseudo-club : pas dans cette liste
   ]
   await render(<BackofficeClubs />)
-  expect(container.textContent).toContain('Clubs (3) · 2 à suivre')
+  expect(container.textContent).toContain('Clubs (3)')
+  expect(buttonWithText('En démarrage (3)')).toBeDefined() // aucun n'a encore d'équipe
   expect(container.textContent).not.toContain('Sans club')
   expect(container.textContent).toContain('Administrateur inscrit')
   expect(container.textContent).toContain('Invitation en attente')
@@ -142,6 +148,58 @@ test('suppression : seulement un club sans équipe, après confirmation', async 
   expect(mockCalls.filter(c => c.name === 'delete').map(c => c.args)).toEqual([{ table: 'clubs', id: 'c2' }])
   expect(container.textContent).not.toContain('Club Erreur')
   expect(container.textContent).toContain('FO Plaisir')
+})
+
+const team = (over) => ({ id: 't1', name: 'U12', staff: [], joueurs: 0, sans_compte: 0, evenements_30j: 0, mesures_30j: 0, ...over })
+
+test('démarrage : étapes déduites des données du club', () => {
+  const done = (c) => onboardingSteps(c).filter(s => s.done).map(s => s.id)
+  expect(done(club())).toEqual([])
+  expect(done(club({ admins: ['Jean'], teams: [team()] }))).toEqual(['admin', 'equipe'])
+  expect(done(club({ admins: ['Jean'], teams: [team({ staff: [{ nom: 'Sam', role: 'coach' }], sans_compte: 3 })] }))).toEqual(['admin', 'equipe', 'coach', 'joueurs'])
+  expect(done(club({ admins: ['Jean'], teams: [team({ staff: [{ nom: 'Sam', role: 'coach' }], joueurs: 12, evenements_30j: 4 })] }))).toHaveLength(5)
+})
+
+test('démarrage : prochaine étape affichée, et filtre en démarrage / lancés', async () => {
+  const lance = team({ staff: [{ nom: 'Sam', role: 'coach' }], joueurs: 12, evenements_30j: 4 })
+  mockClubs = [
+    club({ id: 'c1', name: 'FO Plaisir', admins: ['Jean Dupont'], teams: [lance] }),
+    club({ id: 'c2', name: 'AS Meudon', admins: ['Marie Martin'], teams: [team({ id: 't2' })] }),
+  ]
+  await render(<BackofficeClubs />)
+  expect(container.textContent).toContain('5/5 étapes · Club lancé')
+  expect(container.textContent).toContain('2/5 étapes · Prochaine étape : Il faut inviter au moins un coach ou dirigeant')
+
+  await act(async () => { buttonWithText('En démarrage (1)').click() })
+  expect(container.textContent).toContain('AS Meudon')
+  expect(container.textContent).not.toContain('FO Plaisir')
+  await act(async () => { buttonWithText('Lancés (1)').click() })
+  expect(container.textContent).toContain('FO Plaisir')
+  expect(container.textContent).not.toContain('AS Meudon')
+})
+
+test('modifier le nom et le responsable d’un club', async () => {
+  mockClubs = [club({ id: 'c1', name: 'FO Plaisir' }), club({ id: 'c2', name: 'AS Meudon', responsable: 'Marie Martin' })]
+  await render(<BackofficeClubs />)
+  await act(async () => { container.querySelector('[aria-label="Modifier le club AS Meudon"]').click() })
+  const form = container.querySelector('form[aria-label="Modifier le club AS Meudon"]')
+  const [nameInput, respInput] = form.querySelectorAll('input')
+  const save = () => [...form.querySelectorAll('button')].find(b => b.textContent === 'Enregistrer')
+  expect(save().disabled).toBe(true) // rien de changé
+
+  // Nom déjà pris par un autre club : refusé sans appeler la base
+  await typeIn(nameInput, 'fo plaisir')
+  await act(async () => { save().click() })
+  expect(form.textContent).toContain('Un club porte déjà ce nom')
+  expect(mockCalls.some(c => c.name === 'update')).toBe(false)
+
+  await typeIn(nameInput, 'AS Meudon Football')
+  await typeIn(respInput, 'Marie Martin-Durand')
+  await act(async () => { save().click() })
+  expect(mockCalls.find(c => c.name === 'update').args).toEqual({ table: 'clubs', id: 'c2', changes: { name: 'AS Meudon Football', responsable: 'Marie Martin-Durand' } })
+  expect(container.querySelector('form[aria-label^="Modifier le club"]')).toBeNull() // formulaire refermé
+  expect(container.textContent).toContain('AS Meudon Football')
+  expect(container.textContent).toContain('Responsable : Marie Martin-Durand')
 })
 
 test('recherche par club ou par responsable', async () => {

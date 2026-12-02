@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { C } from '../../lib/constants'
-import { Section, Badge, formatDate, searchInputStyle, Loading, ErrorBox } from './ui'
+import { Section, Badge, Chip, formatDate, searchInputStyle, Loading, ErrorBox } from './ui'
 
 // Clubs : ouverture d'un nouveau club (nom + responsable) et suivi de son lien administrateur.
 // Le lien est à usage unique et valable 24 h : on l'envoie soi-même au responsable, qui crée
@@ -63,12 +63,94 @@ function InviteLink({ club, code }) {
   )
 }
 
-function ClubRow({ club, onRenew, onDelete }) {
+// Démarrage d'un club, étape par étape, d'après ce que la base sait déjà de lui.
+export const onboardingSteps = (club) => {
+  const teams = club.teams || []
+  return [
+    { id: 'admin', label: 'Administrateur inscrit', done: (club.admins || []).length > 0 },
+    { id: 'equipe', label: 'Première équipe créée', done: teams.length > 0 },
+    { id: 'coach', label: 'Un coach ou dirigeant', done: teams.some(t => (t.staff || []).length > 0) },
+    { id: 'joueurs', label: 'Des joueurs', done: teams.some(t => (t.joueurs || 0) + (t.sans_compte || 0) > 0) },
+    { id: 'activite', label: 'Actif ces 30 jours', done: teams.some(t => (t.evenements_30j || 0) + (t.mesures_30j || 0) > 0) },
+  ]
+}
+export const isOnboarded = (club) => onboardingSteps(club).every(s => s.done)
+
+// Ce que le super admin peut faire pour débloquer l'étape suivante.
+const NEXT_HINT = {
+  admin: 'Le responsable doit ouvrir son lien administrateur.',
+  equipe: "L'administrateur doit créer sa première équipe (onglet Admin de l'appli).",
+  coach: 'Il faut inviter au moins un coach ou dirigeant dans une équipe.',
+  joueurs: "Il faut inviter des joueurs (lien d'équipe) ou en ajouter sans compte.",
+  activite: "Aucun événement ni mesure depuis 30 jours : un coup de fil peut aider.",
+}
+
+// Lu par les lecteurs d'écran, invisible à l'œil.
+const visuallyHidden = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }
+
+function Onboarding({ club }) {
+  const steps = onboardingSteps(club)
+  const doneCount = steps.filter(s => s.done).length
+  const next = steps.find(s => !s.done)
+  return (
+    <div style={{ display: 'grid', gap: 8 }}>
+      <ol aria-label={'Démarrage du club ' + club.name} style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        {steps.map(s => (
+          <li key={s.id} style={{ fontSize: 12, padding: '4px 9px', borderRadius: 999, border: '1px solid ' + (s.done ? C.green + '70' : C.border), background: s.done ? C.green + '18' : 'transparent', color: s.done ? C.text : C.muted }}>
+            <span aria-hidden="true">{s.done ? '✓ ' : '○ '}</span>{s.label}<span style={visuallyHidden}>{s.done ? ' : fait' : ' : à faire'}</span>
+          </li>
+        ))}
+      </ol>
+      <div style={{ fontSize: 12, color: C.muted }}>
+        <span className="mono" style={{ color: C.text, fontWeight: 600 }}>{doneCount}/{steps.length}</span> étapes
+        {next ? <> · Prochaine étape : <span style={{ color: C.text }}>{NEXT_HINT[next.id]}</span></> : <> · Club lancé</>}
+      </div>
+    </div>
+  )
+}
+
+function EditClub({ club, onSave, onCancel }) {
+  const [name, setName] = useState(club.name)
+  const [responsable, setResponsable] = useState(club.responsable || '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState(null)
+  const unchanged = name.trim() === club.name && responsable.trim() === (club.responsable || '')
+  const save = async (e) => {
+    e.preventDefault()
+    if (!name.trim() || !responsable.trim() || unchanged) return
+    setSaving(true); setError(null)
+    const message = await onSave(club.id, { name: name.trim(), responsable: responsable.trim() })
+    setSaving(false)
+    if (message) setError(message); else onCancel()
+  }
+  return (
+    <form onSubmit={save} aria-label={'Modifier le club ' + club.name} style={{ background: C.surface, borderRadius: 10, padding: 12, display: 'grid', gap: 10 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
+        <label style={{ display: 'grid', gap: 4, fontSize: 12, color: C.muted }}>
+          Nom du club
+          <input value={name} onChange={e => setName(e.target.value)} maxLength={80} style={{ ...inputStyle, background: C.card }} />
+        </label>
+        <label style={{ display: 'grid', gap: 4, fontSize: 12, color: C.muted }}>
+          Nom et prénom du responsable
+          <input value={responsable} onChange={e => setResponsable(e.target.value)} maxLength={120} style={{ ...inputStyle, background: C.card }} />
+        </label>
+      </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button type="button" style={btn(false)} onClick={onCancel}>Annuler</button>
+        <button type="submit" style={btn(true)} disabled={saving || unchanged || !name.trim() || !responsable.trim()}>{saving ? 'Enregistrement…' : 'Enregistrer'}</button>
+      </div>
+      {error && <ErrorBox message={error} />}
+    </form>
+  )
+}
+
+function ClubRow({ club, onRenew, onDelete, onSave }) {
   const status = inviteStatus(club)
   const { label, color } = statusInfo(status)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [editing, setEditing] = useState(false)
   const inv = club.invitation
   // Supprimer un club détacherait ses équipes : réservé aux clubs vides (créés par erreur, jamais ouverts…).
   const canDelete = club.teams.length === 0
@@ -85,7 +167,13 @@ function ClubRow({ club, onRenew, onDelete }) {
     <div style={{ background: C.card, border: '1px solid ' + C.border, borderRadius: 14, padding: 16, display: 'grid', gap: 10 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <div>
-          <div style={{ fontWeight: 600, fontSize: 16 }}>{club.name}</div>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+            <div style={{ fontWeight: 600, fontSize: 16 }}>{club.name}</div>
+            {!editing && (
+              <button onClick={() => setEditing(true)} aria-label={'Modifier le club ' + club.name}
+                style={{ background: 'none', border: 'none', color: C.accentGlow, fontSize: 12, cursor: 'pointer', padding: 0 }}>Modifier</button>
+            )}
+          </div>
           <div style={{ fontSize: 13, color: C.muted, marginTop: 2 }}>
             Responsable : {club.responsable || <span style={{ color: C.gold }}>non renseigné</span>}
             {club.created_at && <> · créé le {formatDate(club.created_at)}</>}
@@ -94,6 +182,10 @@ function ClubRow({ club, onRenew, onDelete }) {
         </div>
         <Badge color={color}>{label}</Badge>
       </div>
+
+      {editing && <EditClub club={club} onSave={onSave} onCancel={() => setEditing(false)} />}
+
+      <Onboarding club={club} />
 
       <div style={{ fontSize: 13, color: C.muted }}>
         {status === 'admin' && <>Administrateur{club.admins.length > 1 ? 's' : ''} : <span style={{ color: C.text }}>{club.admins.join(', ')}</span></>}
@@ -139,6 +231,7 @@ export default function BackofficeClubs() {
   const [createError, setCreateError] = useState(null)
   const [created, setCreated] = useState(null) // { club, code } : dernier club ouvert, pour afficher son lien
   const [query, setQuery] = useState('')
+  const [stage, setStage] = useState('tous') // tous | demarrage | lances
 
   const load = useCallback(async () => {
     const { data, error } = await supabase.rpc('backoffice_clubs')
@@ -177,12 +270,24 @@ export default function BackofficeClubs() {
     return null
   }
 
+  const save = async (clubId, changes) => {
+    const duplicate = clubs.some(c => c.id !== clubId && c.name.toLowerCase() === changes.name.toLowerCase())
+    if (duplicate) return 'Un club porte déjà ce nom : ' + changes.name
+    const { data, error } = await supabase.from('clubs').update(changes).eq('id', clubId).select('id')
+    if (error) return error.code === '23505' ? 'Un club porte déjà ce nom : ' + changes.name : error.message
+    if (!data?.length) return 'Modification refusée'
+    setClubs(prev => prev.map(c => c.id === clubId ? { ...c, ...changes } : c).sort((a, b) => a.name.localeCompare(b.name)))
+    return null
+  }
+
   if (loadError) return <ErrorBox message={loadError} />
   if (!clubs) return <Loading />
 
   const q = query.trim().toLowerCase()
-  const visible = clubs.filter(c => !q || c.name.toLowerCase().includes(q) || (c.responsable || '').toLowerCase().includes(q))
-  const toFollow = clubs.filter(c => ['attente', 'expire', 'aucun'].includes(inviteStatus(c))).length
+  const starting = clubs.filter(c => !isOnboarded(c))
+  const visible = clubs
+    .filter(c => stage === 'tous' || (stage === 'demarrage' ? !isOnboarded(c) : isOnboarded(c)))
+    .filter(c => !q || c.name.toLowerCase().includes(q) || (c.responsable || '').toLowerCase().includes(q))
 
   return (
     <div>
@@ -214,11 +319,18 @@ export default function BackofficeClubs() {
         )}
       </Section>
 
-      <Section title={`Clubs (${clubs.length})${toFollow ? ` · ${toFollow} à suivre` : ''}`}
+      <Section title={`Clubs (${clubs.length})`}
         actions={<input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Rechercher un club ou un responsable…" aria-label="Rechercher un club ou un responsable" style={{ ...searchInputStyle, flex: '0 1 320px' }} />}>
+        {clubs.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+            <Chip active={stage === 'tous'} onClick={() => setStage('tous')}>Tous ({clubs.length})</Chip>
+            <Chip active={stage === 'demarrage'} onClick={() => setStage('demarrage')}>En démarrage ({starting.length})</Chip>
+            <Chip active={stage === 'lances'} onClick={() => setStage('lances')}>Lancés ({clubs.length - starting.length})</Chip>
+          </div>
+        )}
         {visible.length === 0 && <div style={{ color: C.muted, fontSize: 14 }}>{clubs.length ? 'Aucun résultat.' : 'Aucun club pour le moment.'}</div>}
         <div style={{ display: 'grid', gap: 12 }}>
-          {visible.map(club => <ClubRow key={club.id} club={club} onRenew={renew} onDelete={remove} />)}
+          {visible.map(club => <ClubRow key={club.id} club={club} onRenew={renew} onDelete={remove} onSave={save} />)}
         </div>
       </Section>
     </div>
