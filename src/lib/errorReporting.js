@@ -11,8 +11,15 @@ export const resetErrorReporting = () => sent.clear()
 
 const cut = (value, max) => (value == null ? null : String(value).slice(0, max))
 
-export const reportError = async (error, source = 'inconnu') => {
+// Erreurs lancées par une extension du navigateur (portefeuille crypto, bloqueur de pub…) : elles
+// arrivent dans les mêmes évènements que celles de l'appli, mais ne disent rien de son état.
+const EXTENSION_SCRIPT = /(chrome|moz|safari(-web)?)-extension:\/\//
+export const isFromBrowserExtension = (error, filename) =>
+  EXTENSION_SCRIPT.test(String(error?.stack || '')) || EXTENSION_SCRIPT.test(String(filename || ''))
+
+export const reportError = async (error, source = 'inconnu', filename) => {
   try {
+    if (isFromBrowserExtension(error, filename)) return false
     const message = cut(error?.message || error || 'Erreur inconnue', 500)
     if (sent.has(message) || sent.size >= MAX_PER_SESSION) return false
     sent.add(message)
@@ -33,6 +40,6 @@ export const reportError = async (error, source = 'inconnu') => {
 
 // Erreurs hors rendu React (gestionnaires d'évènements, promesses non gérées).
 export const installGlobalErrorHandlers = () => {
-  window.addEventListener('error', e => reportError(e.error || e.message, 'window.error'))
+  window.addEventListener('error', e => reportError(e.error || e.message, 'window.error', e.filename))
   window.addEventListener('unhandledrejection', e => reportError(e.reason, 'promesse'))
 }

@@ -31,6 +31,19 @@ test('au plus 10 erreurs par session, pour ne pas inonder le journal', async () 
   expect(mockInserts).toHaveLength(10)
 })
 
+test('les erreurs des extensions du navigateur (ex : MetaMask) sont ignorées', async () => {
+  const metamask = new Error('Failed to connect to MetaMask')
+  metamask.stack = 'i: Failed to connect to MetaMask\n    at Object.connect (chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn/scripts/inpage.js:9:6166)'
+  await expect(reportError(metamask, 'promesse')).resolves.toBe(false)
+  await expect(reportError('Script error.', 'window.error', 'moz-extension://abc/content.js')).resolves.toBe(false)
+  expect(mockInserts).toHaveLength(0)
+  // Une vraie erreur de l'appli passe toujours.
+  const appError = new Error('Cannot read properties of undefined')
+  appError.stack = 'TypeError: Cannot read properties of undefined\n    at App (https://www.txt-tracker.app/static/js/main.js:2:1234)'
+  await expect(reportError(appError, 'promesse')).resolves.toBe(true)
+  expect(mockInserts).toHaveLength(1)
+})
+
 test('rien n’est envoyé sans utilisateur connecté', async () => {
   mockSession = null
   await expect(reportError(new Error('page connexion'))).resolves.toBe(false)
