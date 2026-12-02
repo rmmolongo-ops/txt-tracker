@@ -20,7 +20,7 @@ export default function DashboardCoach({
   activeCoachTeam, assignDailySession, assignMatchSession, changeTab, coachRosterData, dailyPickerFor,
   dailySessions, leadershipTeams, managedPlayers, removeDailySession, saveAnnotation,
   saveMatchResult, saveSessionAsTemplate, seanceCategories = [], createSeanceCategory, seanceTemplates, kpis = KPI_CONFIG, setCoachTeamId, setDailyPickerFor, setEquipeTab, setViewDay,
-  updateDailySession, viewDay,
+  updateDailySession, moveDailySession, viewDay,
 }) {
   const [calendarMonth, setCalendarMonth] = useState(() => { const d = new Date(); d.setDate(1); return d })
   const [pickerMode, setPickerMode] = useState('entrainement')
@@ -28,6 +28,8 @@ export default function DashboardCoach({
   const [annotatingId, setAnnotatingId] = useState(null)
   const [annotationDraft, setAnnotationDraft] = useState({ note_coach: '', rating_deroule: 0, rating_ressenti: 0 })
   const [editingDailySession, setEditingDailySession] = useState(false)
+  const [movingId, setMovingId] = useState(null)
+  const [moveDate, setMoveDate] = useState('')
   const [dailySessionDraft, setDailySessionDraft] = useState(null)
   const [confirmLibraryAdd, setConfirmLibraryAdd] = useState(false)
   const [libraryCategory, setLibraryCategory] = useState('')
@@ -41,6 +43,15 @@ export default function DashboardCoach({
   }
   const handleUpdateDailySession = async (id, draft) => {
     if (await updateDailySession(id, draft)) { setEditingDailySession(false); setDailySessionDraft(null); setConfirmLibraryAdd(false) }
+  }
+  const handleMoveDailySession = async (id, newDateStr) => {
+    if (!newDateStr || newDateStr === viewDay?.dateStr) { setMovingId(null); return }
+    if (await moveDailySession(id, newDateStr)) {
+      setMovingId(null)
+      // Le calendrier suit l'événement s'il change de mois.
+      const d = new Date(newDateStr + 'T00:00:00')
+      setCalendarMonth(new Date(d.getFullYear(), d.getMonth(), 1))
+    }
   }
   const handleSaveAnnotation = async (id, draft) => {
     if (await saveAnnotation(id, draft)) setAnnotatingId(null)
@@ -255,11 +266,28 @@ export default function DashboardCoach({
                       {!editingDailySession && (
                         <div style={{ display: 'flex', gap: 10 }}>
                           <button onClick={() => { setDailySessionDraft(JSON.parse(JSON.stringify({ label: viewDay.s.label, duration: viewDay.s.duration, objectif: viewDay.s.objectif, blocs: viewDay.s.blocs || [] }))); setConfirmLibraryAdd(false); setEditingDailySession(viewDay.s.id) }}
-                            style={{ background: 'none', border: 'none', color: C.accent, fontSize: 13, fontWeight: 500, cursor: 'pointer', padding: 0 }}>Modifier</button>                          <button onClick={() => handleRemoveDailySession(viewDay.s.id)}
+                            style={{ background: 'none', border: 'none', color: C.accent, fontSize: 13, fontWeight: 500, cursor: 'pointer', padding: 0 }}>Modifier</button>
+                          <button onClick={() => { setMoveDate(viewDay.dateStr); setMovingId(movingId === viewDay.s.id ? null : viewDay.s.id) }} aria-expanded={movingId === viewDay.s.id}
+                            style={{ background: 'none', border: 'none', color: C.accent, fontSize: 13, fontWeight: 500, cursor: 'pointer', padding: 0 }}>Déplacer</button>
+                          <button onClick={() => handleRemoveDailySession(viewDay.s.id)}
                             style={{ background: 'none', border: 'none', color: C.red, fontSize: 13, fontWeight: 500, cursor: 'pointer', padding: 0 }}>Supprimer</button>
                         </div>
                       )}
                     </div>
+
+                    {movingId === viewDay.s.id && !editingDailySession && (
+                      <div role="group" aria-label="Déplacer l'événement" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', background: C.surface, borderRadius: 10, padding: 10, marginBottom: 12 }}>
+                        <label htmlFor="move-date" style={{ fontSize: 13, color: C.muted }}>Nouvelle date</label>
+                        <input id="move-date" type="date" value={moveDate} onChange={e => setMoveDate(e.target.value)}
+                          style={{ background: C.card, border: '1px solid ' + C.border, borderRadius: 8, padding: '7px 10px', color: C.text, fontSize: 13, outline: 'none' }} />
+                        <div style={{ display: 'flex', gap: 8, marginLeft: 'auto' }}>
+                          <button onClick={() => setMovingId(null)}
+                            style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid ' + C.border, background: 'transparent', color: C.muted, fontSize: 13, cursor: 'pointer' }}>Annuler</button>
+                          <button onClick={() => handleMoveDailySession(viewDay.s.id, moveDate)} disabled={!moveDate || moveDate === viewDay.dateStr}
+                            style={{ padding: '7px 12px', borderRadius: 8, border: 'none', background: !moveDate || moveDate === viewDay.dateStr ? C.border : C.accent, color: '#fff', fontWeight: 600, fontSize: 13, cursor: !moveDate || moveDate === viewDay.dateStr ? 'default' : 'pointer' }}>Déplacer</button>
+                        </div>
+                      </div>
+                    )}
 
                     {editingDailySession === viewDay.s.id ? (
                       <div>

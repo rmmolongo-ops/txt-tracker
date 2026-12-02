@@ -4,7 +4,7 @@ import { getDeferredPrompt } from '../lib/installPrompt'
 import { toDateStr, latestKpisAll, activeAdminTeamId } from '../lib/stats'
 import { buildKpiCatalog, activeKpisForTeam, activeKpisForTeams, archivedKpisForTeam as archivedKpisFor, parseMesure, newKpiKey } from '../lib/kpis'
 import { C, TEAM_COLORS, KPI_CONFIG, DEFAULT_PROGRAM_SESSIONS, DAY_ORDER, DAY_LABELS, newProgramSession, DEFAULT_PROFIL, LEADERSHIP_ROLES, GHOST_PREFIX, isGhostId, ghostRealId, seanceRowKey } from '../lib/constants'
-import { weekCompliance } from '../lib/planning'
+import { weekCompliance, dayCodeOf } from '../lib/planning'
 import FicheJoueur from './FicheJoueur'
 import Icon from './Icons'
 import ChatScreen from './ChatScreen'
@@ -861,6 +861,17 @@ export default function App({ user, onSignOut, teamJoinCode, clubInviteCode, the
     return true
   }
 
+  // Déplace un événement (entraînement ou match) à une autre date, sans rien perdre de son contenu
+  // (blocs, notes, score, présents) ; le jour affiché suit l'événement.
+  const moveDailySession = async (id, newDateStr) => {
+    const { data, error } = await supabase.from('team_daily_sessions').update({ date: newDateStr }).eq('id', id).select().single()
+    if (error) { showToast('❌ ' + error.message); return false }
+    setDailySessions(prev => prev.map(d => d.id === id ? data : d))
+    setViewDay(v => v ? { ...v, dateStr: newDateStr, date: new Date(newDateStr + 'T00:00:00'), dayCode: dayCodeOf(newDateStr), s: data } : v)
+    showToast('📅 Événement déplacé au ' + new Date(newDateStr + 'T00:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }))
+    return true
+  }
+
   const updateDailySession = async (id, draft) => {
     const clean = {
       label: draft.label.trim(), duration: draft.duration.trim(), objectif: draft.objectif.trim(),
@@ -1243,7 +1254,7 @@ export default function App({ user, onSignOut, teamJoinCode, clubInviteCode, the
               activeCoachTeam={activeCoachTeam} assignDailySession={assignDailySession} assignMatchSession={assignMatchSession} changeTab={changeTab} coachRosterData={coachRosterData}
               dailyPickerFor={dailyPickerFor} dailySessions={dailySessions} leadershipTeams={leadershipTeams} managedPlayers={managedPlayers}
               removeDailySession={removeDailySession} saveAnnotation={saveAnnotation} saveMatchResult={saveMatchResult} saveSessionAsTemplate={saveSessionAsTemplate} kpis={activeCoachTeam ? kpisForTeam(activeCoachTeam.id) : KPI_CONFIG} seanceCategories={seanceCategories} createSeanceCategory={createSeanceCategory} seanceTemplates={seanceTemplates} setCoachTeamId={setCoachTeamId}
-              setDailyPickerFor={setDailyPickerFor} setEquipeTab={setEquipeTab} setViewDay={setViewDay} updateDailySession={updateDailySession} viewDay={viewDay} />
+              setDailyPickerFor={setDailyPickerFor} setEquipeTab={setEquipeTab} setViewDay={setViewDay} updateDailySession={updateDailySession} moveDailySession={moveDailySession} viewDay={viewDay} />
           ) : (
             <DashboardJoueur
               availableTeams={availableTeams} changeTab={changeTab} events={teamEvents} getDashboardKpiIds={getDashboardKpiIds} getLatest={getLatest} getProgramForDate={getProgramForDate}

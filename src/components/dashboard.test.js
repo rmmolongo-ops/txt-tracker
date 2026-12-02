@@ -82,6 +82,22 @@ describe('DashboardCoach : saisie d’un match', () => {
     expect(buttonWithText('Tous présents')).toBeUndefined()
   })
 
+  test('déplacer un événement : choix d’une nouvelle date, sans le recréer', async () => {
+    const moveDailySession = jest.fn(() => Promise.resolve(true))
+    await render(<DashboardCoach {...props} moveDailySession={moveDailySession} saveMatchResult={jest.fn()} />)
+    expect(container.querySelector('input[type="date"]')).toBeNull()
+    await act(async () => { buttonWithText('Déplacer').click() })
+    const dateInput = container.querySelector('input[type="date"]')
+    expect(dateInput.value).toBe('2026-09-20') // pré-rempli avec la date actuelle
+    const confirm = () => container.querySelector('[role="group"][aria-label="Déplacer l\'événement"]').querySelector('button:last-child')
+    expect(confirm().disabled).toBe(true) // même date : rien à déplacer
+    await typeIn(dateInput, '2026-09-21')
+    expect(confirm().disabled).toBe(false)
+    await act(async () => { confirm().click() })
+    expect(moveDailySession).toHaveBeenCalledWith('d1', '2026-09-21')
+    expect(container.querySelector('input[type="date"]')).toBeNull() // le panneau se referme
+  })
+
   test('plusieurs événements le même jour : sélecteur, bascule de l’un à l’autre et ajout d’un nouvel événement', async () => {
     const second = { id: 'd2', team_id: 't1', date: '2026-09-20', type: 'match', label: 'Match vs Plaisir', icon: '🏆', color: '#eab308', blocs: [], buts: {}, presents: [], created_at: '2026-09-20T15:00:00Z' }
     const first = { ...match, created_at: '2026-09-20T10:00:00Z' }
