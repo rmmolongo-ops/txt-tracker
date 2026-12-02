@@ -1,6 +1,7 @@
 import { C } from '../lib/constants'
 import { renderSessionBlocs } from './SessionBlocs'
 import Icon from './Icons'
+import { formatTime } from '../lib/planning'
 
 // Carte d'une entrée prévue (séance de programme, entraînement ou match du calendrier), partagée par
 // l'accueil et l'onglet Programme. Un match s'affiche pour information : il ne se valide pas.
@@ -14,7 +15,9 @@ export default function PlanCard({ entry, expanded, onExpand, done, onToggle }) 
         <div style={{ width: 42, height: 42, borderRadius: 10, background: C.match + '1f', color: C.match, display: 'grid', placeItems: 'center', fontSize: 18, flexShrink: 0 }} aria-hidden="true">🏆</div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontWeight: 600, fontSize: 14 }}>{s.label}</div>
-          <div style={{ fontSize: 12, color: C.muted }}>Match · <span style={{ color: C.text, fontWeight: 500 }}>{team.name}</span></div>
+          <div style={{ fontSize: 12, color: C.muted }}>
+            Match{s.start_time && <> · <span className="mono" style={{ color: C.text, fontWeight: 600 }}>{formatTime(s.start_time)}</span></>} · <span style={{ color: C.text, fontWeight: 500 }}>{team.name}</span>
+          </div>
         </div>
         {score && <span className="mono" style={{ fontSize: 15, fontWeight: 600 }}>{score}</span>}
       </div>
@@ -30,6 +33,7 @@ export default function PlanCard({ entry, expanded, onExpand, done, onToggle }) 
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontWeight: 600, fontSize: 14 }}>{s.label}</div>
           <div style={{ fontSize: 12, color: C.muted, display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+            {s.start_time && <><span className="mono" style={{ color: C.text, fontWeight: 600 }}>{formatTime(s.start_time)}</span><span aria-hidden="true">·</span></>}
             {s.duration && <><span>{s.duration}</span><span aria-hidden="true">·</span></>}
             <span style={{ color: C.text, fontWeight: 500 }}>{team.name}</span>
             <span aria-hidden="true">·</span>

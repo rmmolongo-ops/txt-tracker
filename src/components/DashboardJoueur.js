@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { C, KPI_CONFIG, DASHBOARD_KPIS_MAX } from '../lib/constants'
 import { toDateStr } from '../lib/stats'
-import { plannedForDate, nextPlanned } from '../lib/planning'
+import { plannedForDate, nextPlanned, formatTime } from '../lib/planning'
 import PlanCard from './PlanCard'
 import SecureImg from './SecureImg'
 
@@ -56,7 +56,7 @@ export default function DashboardJoueur({
         Rien de prévu aujourd'hui
         {next && (
           <div style={{ fontSize: 13, marginTop: 6 }}>
-            Prochain rendez-vous : <span style={{ color: C.text, fontWeight: 500 }}>{next.s.label}</span>, {new Date(next.dateStr + 'T00:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}
+            Prochain rendez-vous : <span style={{ color: C.text, fontWeight: 500 }}>{next.s.label}</span>, {new Date(next.dateStr + 'T00:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}{next.s.start_time ? ' à ' + formatTime(next.s.start_time) : ''}
           </div>
         )}
       </div>

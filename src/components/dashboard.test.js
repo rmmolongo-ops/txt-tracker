@@ -82,20 +82,50 @@ describe('DashboardCoach : saisie d’un match', () => {
     expect(buttonWithText('Tous présents')).toBeUndefined()
   })
 
+  const panel = () => container.querySelector('[role="group"][aria-label="Date et heure de l\'événement"]')
+  const confirmMove = () => [...panel().querySelectorAll('button')].find(b => b.textContent === 'Enregistrer')
+
   test('déplacer un événement : choix d’une nouvelle date, sans le recréer', async () => {
     const moveDailySession = jest.fn(() => Promise.resolve(true))
     await render(<DashboardCoach {...props} moveDailySession={moveDailySession} saveMatchResult={jest.fn()} />)
     expect(container.querySelector('input[type="date"]')).toBeNull()
-    await act(async () => { buttonWithText('Déplacer').click() })
+    await act(async () => { buttonWithText('Date et heure').click() })
     const dateInput = container.querySelector('input[type="date"]')
     expect(dateInput.value).toBe('2026-09-20') // pré-rempli avec la date actuelle
-    const confirm = () => container.querySelector('[role="group"][aria-label="Déplacer l\'événement"]').querySelector('button:last-child')
-    expect(confirm().disabled).toBe(true) // même date : rien à déplacer
+    expect(container.querySelector('#move-time').value).toBe('') // pas encore d'heure
+    expect(confirmMove().disabled).toBe(true) // rien de changé
     await typeIn(dateInput, '2026-09-21')
-    expect(confirm().disabled).toBe(false)
-    await act(async () => { confirm().click() })
-    expect(moveDailySession).toHaveBeenCalledWith('d1', '2026-09-21')
+    expect(confirmMove().disabled).toBe(false)
+    await act(async () => { confirmMove().click() })
+    expect(moveDailySession).toHaveBeenCalledWith('d1', '2026-09-21', '')
     expect(container.querySelector('input[type="date"]')).toBeNull() // le panneau se referme
+  })
+
+  test('heure d’un événement : affichée, modifiable seule, et retirable', async () => {
+    const moveDailySession = jest.fn(() => Promise.resolve(true))
+    const withTime = { ...match, start_time: '15:30:00' }
+    await render(<DashboardCoach {...props} dailySessions={[withTime]} viewDay={{ ...props.viewDay, s: withTime }} moveDailySession={moveDailySession} saveMatchResult={jest.fn()} />)
+    expect(container.textContent).toContain('15h30')
+    await act(async () => { buttonWithText('Date et heure').click() })
+    const timeInput = container.querySelector('#move-time')
+    expect(timeInput.value).toBe('15:30')
+    await typeIn(timeInput, '16:00')
+    await act(async () => { confirmMove().click() })
+    expect(moveDailySession).toHaveBeenLastCalledWith('d1', '2026-09-20', '16:00') // même date, nouvelle heure
+
+    await act(async () => { buttonWithText('Date et heure').click() })
+    await act(async () => { buttonWithText('Sans heure').click() })
+    await act(async () => { confirmMove().click() })
+    expect(moveDailySession).toHaveBeenLastCalledWith('d1', '2026-09-20', '')
+  })
+
+  test('ajout d’un événement : l’heure choisie est transmise', async () => {
+    const assignMatchSession = jest.fn()
+    await render(<DashboardCoach {...props} dailyPickerFor={{ teamId: 't1', dateStr: '2026-09-22' }} assignMatchSession={assignMatchSession} saveMatchResult={jest.fn()} />)
+    await typeIn(container.querySelector('#picker-time'), '10:15')
+    await act(async () => { buttonWithText('Match').click() })
+    await act(async () => { buttonWithText('Planifier ce match').click() })
+    expect(assignMatchSession).toHaveBeenCalledWith('t1', '2026-09-22', '', '10:15')
   })
 
   test('plusieurs événements le même jour : sélecteur, bascule de l’un à l’autre et ajout d’un nouvel événement', async () => {
@@ -156,9 +186,10 @@ describe('DashboardJoueur', () => {
   test('entraînement du jour planifié par le coach : affiché et validable', async () => {
     const today = new Date(); const dateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
     const toggleSeance = jest.fn()
-    const events = [{ id: 'e1', team_id: 't1', date: dateStr, type: 'entrainement', label: 'Finition', duration: '1h', objectif: '', blocs: [] }]
+    const events = [{ id: 'e1', team_id: 't1', date: dateStr, type: 'entrainement', label: 'Finition', start_time: '18:30:00', duration: '1h', objectif: '', blocs: [] }]
     await render(<DashboardJoueur {...props} availableTeams={[{ id: 't1', name: 'U15 A' }]} myTeamIds={new Set(['t1'])} events={events} toggleSeance={toggleSeance} />)
     expect(container.textContent).toContain('Finition')
+    expect(container.textContent).toContain('18h30') // le joueur voit l'heure
     expect(container.textContent).toContain('0/1')
     await act(async () => { container.querySelector('[role="button"]').click() })
     await act(async () => { buttonWithText('Valider cette séance').click() })

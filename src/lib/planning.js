@@ -8,6 +8,22 @@ export const dayCodeOf = (dateStr) => {
   return Object.keys(DAY_MAP).find(k => DAY_MAP[k] === dow)
 }
 
+// Heure d'un événement : la base renvoie « 18:30:00 », on affiche « 18h30 » ; '' sans heure.
+export const formatTime = (t) => {
+  if (!t) return ''
+  const [h, m] = String(t).split(':')
+  return `${parseInt(h, 10)}h${m || '00'}`
+}
+// Valeur d'un champ <input type="time"> (« HH:MM ») à partir de la valeur en base.
+export const timeInputValue = (t) => (t ? String(t).slice(0, 5) : '')
+
+// Ordre des événements d'un même jour : par heure (ceux sans heure à la fin), puis par création.
+export const byTimeThenCreated = (a, b) => {
+  if (a.start_time && b.start_time && a.start_time !== b.start_time) return a.start_time < b.start_time ? -1 : 1
+  if (!!a.start_time !== !!b.start_time) return a.start_time ? -1 : 1
+  return (a.created_at || '').localeCompare(b.created_at || '')
+}
+
 // Entrées prévues un jour donné, équipe par équipe. Un entraînement du calendrier remplace ce jour-là la
 // séance du programme de la même équipe (le coach a planifié autre chose) ; un match s'y ajoute.
 // Une validation vaut pour une équipe et une date (clé jour + date + équipe de la table seances).
@@ -16,7 +32,7 @@ export function plannedForDate({ teams, dateStr, getProgramForDate, events }) {
   const entries = []
   for (const team of teams) {
     const dayEvents = events.filter(e => e.team_id === team.id && e.date === dateStr)
-      .sort((a, b) => (a.created_at || '').localeCompare(b.created_at || ''))
+      .sort(byTimeThenCreated)
     const hasTraining = dayEvents.some(e => e.type !== 'match')
     if (!hasTraining) {
       const program = getProgramForDate(team.id, dateStr)

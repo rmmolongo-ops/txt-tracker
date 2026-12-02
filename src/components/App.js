@@ -4,7 +4,7 @@ import { getDeferredPrompt } from '../lib/installPrompt'
 import { toDateStr, latestKpisAll, activeAdminTeamId } from '../lib/stats'
 import { buildKpiCatalog, activeKpisForTeam, activeKpisForTeams, archivedKpisForTeam as archivedKpisFor, parseMesure, newKpiKey } from '../lib/kpis'
 import { C, TEAM_COLORS, KPI_CONFIG, DEFAULT_PROGRAM_SESSIONS, DAY_ORDER, DAY_LABELS, newProgramSession, DEFAULT_PROFIL, LEADERSHIP_ROLES, GHOST_PREFIX, isGhostId, ghostRealId, seanceRowKey } from '../lib/constants'
-import { weekCompliance, dayCodeOf } from '../lib/planning'
+import { weekCompliance, dayCodeOf, formatTime } from '../lib/planning'
 import FicheJoueur from './FicheJoueur'
 import Icon from './Icons'
 import ChatScreen from './ChatScreen'
@@ -801,15 +801,15 @@ export default function App({ user, onSignOut, teamJoinCode, clubInviteCode, the
     let cancelled = false
     const since = new Date(); since.setDate(since.getDate() - 56)
     supabase.from('team_daily_sessions')
-      .select('id, team_id, date, type, label, icon, color, duration, objectif, blocs, resultat, score_pour, score_contre, created_at')
+      .select('id, team_id, date, start_time, type, label, icon, color, duration, objectif, blocs, resultat, score_pour, score_contre, created_at')
       .in('team_id', [...myTeamIds]).gte('date', toDateStr(since))
       .then(({ data }) => { if (!cancelled && data) setTeamEvents(data) })
     return () => { cancelled = true }
   }, [tab, myTeamIds])
 
-  const assignDailySession = async (teamId, dateStr, template) => {
+  const assignDailySession = async (teamId, dateStr, template, startTime = '') => {
     const payload = {
-      team_id: teamId, date: dateStr, template_id: template.id,
+      team_id: teamId, date: dateStr, start_time: startTime || null, template_id: template.id,
       label: template.label, icon: template.icon, color: template.color, duration: template.duration, objectif: template.objectif, blocs: template.blocs,
       created_by: user.id, type: 'entrainement',
     }
@@ -821,9 +821,9 @@ export default function App({ user, onSignOut, teamJoinCode, clubInviteCode, the
     showToast('✅ Séance planifiée !')
   }
 
-  const assignMatchSession = async (teamId, dateStr, opponent) => {
+  const assignMatchSession = async (teamId, dateStr, opponent, startTime = '') => {
     const payload = {
-      team_id: teamId, date: dateStr, template_id: null,
+      team_id: teamId, date: dateStr, start_time: startTime || null, template_id: null,
       label: opponent ? `Match vs ${opponent}` : 'Match', icon: '🏆', color: '#eab308', duration: '', objectif: '', blocs: [],
       created_by: user.id, type: 'match',
     }
@@ -844,14 +844,15 @@ export default function App({ user, onSignOut, teamJoinCode, clubInviteCode, the
     return true
   }
 
-  // Déplace un événement (entraînement ou match) à une autre date, sans rien perdre de son contenu
-  // (blocs, notes, score, présents) ; le jour affiché suit l'événement.
-  const moveDailySession = async (id, newDateStr) => {
-    const { data, error } = await supabase.from('team_daily_sessions').update({ date: newDateStr }).eq('id', id).select().single()
+  // Change la date et/ou l'heure d'un événement (entraînement ou match), sans rien perdre de son
+  // contenu (blocs, notes, score, présents) ; le jour affiché suit l'événement. Heure vide = sans heure.
+  const moveDailySession = async (id, newDateStr, newTime = '') => {
+    const { data, error } = await supabase.from('team_daily_sessions').update({ date: newDateStr, start_time: newTime || null }).eq('id', id).select().single()
     if (error) { showToast('❌ ' + error.message); return false }
     setDailySessions(prev => prev.map(d => d.id === id ? data : d))
     setViewDay(v => v ? { ...v, dateStr: newDateStr, date: new Date(newDateStr + 'T00:00:00'), dayCode: dayCodeOf(newDateStr), s: data } : v)
-    showToast('📅 Événement déplacé au ' + new Date(newDateStr + 'T00:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }))
+    const when = new Date(newDateStr + 'T00:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })
+    showToast('📅 Événement prévu le ' + when + (data.start_time ? ' à ' + formatTime(data.start_time) : ''))
     return true
   }
 

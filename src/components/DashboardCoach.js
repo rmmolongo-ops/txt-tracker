@@ -2,8 +2,7 @@ import { Fragment, useState, useRef } from 'react'
 import { C, KPI_CONFIG, DAY_MAP } from '../lib/constants'
 import { toDateStr, getMonday, MATCH_RESULTS, hasScore, resultFromScore } from '../lib/stats'
 import Icon from './Icons'
-
-const byCreated = (a, b) => (a.created_at || '').localeCompare(b.created_at || '')
+import { formatTime, timeInputValue, byTimeThenCreated } from '../lib/planning'
 
 const normalizeBlocs = (blocs) => JSON.stringify((blocs || []).map(b => ({
   titre: (b.titre || '').trim(), duree: (b.duree || '').trim(), exercices: (b.exercices || []).map(e => e.trim()).filter(Boolean),
@@ -30,6 +29,8 @@ export default function DashboardCoach({
   const [editingDailySession, setEditingDailySession] = useState(false)
   const [movingId, setMovingId] = useState(null)
   const [moveDate, setMoveDate] = useState('')
+  const [moveTime, setMoveTime] = useState('')
+  const [pickerTime, setPickerTime] = useState('')
   const [dailySessionDraft, setDailySessionDraft] = useState(null)
   const [confirmLibraryAdd, setConfirmLibraryAdd] = useState(false)
   const [libraryCategory, setLibraryCategory] = useState('')
@@ -44,9 +45,10 @@ export default function DashboardCoach({
   const handleUpdateDailySession = async (id, draft) => {
     if (await updateDailySession(id, draft)) { setEditingDailySession(false); setDailySessionDraft(null); setConfirmLibraryAdd(false) }
   }
-  const handleMoveDailySession = async (id, newDateStr) => {
-    if (!newDateStr || newDateStr === viewDay?.dateStr) { setMovingId(null); return }
-    if (await moveDailySession(id, newDateStr)) {
+  const handleMoveDailySession = async (id, newDateStr, newTime) => {
+    const unchanged = newDateStr === viewDay?.dateStr && newTime === timeInputValue(viewDay?.s?.start_time)
+    if (!newDateStr || unchanged) { setMovingId(null); return }
+    if (await moveDailySession(id, newDateStr, newTime)) {
       setMovingId(null)
       // Le calendrier suit l'événement s'il change de mois.
       const d = new Date(newDateStr + 'T00:00:00')
@@ -134,7 +136,8 @@ export default function DashboardCoach({
                       <div style={{ fontSize: 13, fontWeight: 600, color: C.match }}>
                         {matches.length > 1
                           ? matches.length + ' matchs cette semaine'
-                          : matches[0].label + ' · ' + new Date(matches[0].date).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })}
+                          : matches[0].label + ' · ' + new Date(matches[0].date + 'T00:00:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })
+                            + (matches[0].start_time ? ' à ' + formatTime(matches[0].start_time) : '')}
                       </div>
                     ) : (
                       <div style={{ fontSize: 13, color: C.muted }}>Aucun</div>
@@ -207,7 +210,7 @@ export default function DashboardCoach({
                         const d = new Date(year, month, day)
                         const dateStr = toDateStr(d)
                         const dayCode = Object.keys(DAY_MAP).find(k => DAY_MAP[k] === d.getDay())
-                        const events = dailySessions.filter(e => e.team_id === activeCoachTeam.id && e.date === dateStr).sort(byCreated)
+                        const events = dailySessions.filter(e => e.team_id === activeCoachTeam.id && e.date === dateStr).sort(byTimeThenCreated)
                         const s = events[0]
                         const selected = viewDay?.dateStr === dateStr
                         const isToday = dateStr === todayStr
@@ -242,7 +245,7 @@ export default function DashboardCoach({
                   </div>
                 )}
                 {viewDay && viewDay.s && (() => {
-                  const dayEvents = dailySessions.filter(e => e.team_id === viewDay.teamId && e.date === viewDay.dateStr).sort(byCreated)
+                  const dayEvents = dailySessions.filter(e => e.team_id === viewDay.teamId && e.date === viewDay.dateStr).sort(byTimeThenCreated)
                   return dayEvents.length > 1 ? (
                     <div role="tablist" aria-label="Événements du jour" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
                       {dayEvents.map(e => {
@@ -250,6 +253,7 @@ export default function DashboardCoach({
                         return (
                           <button key={e.id} role="tab" aria-selected={sel} onClick={() => { setConfirmLibraryAdd(false); setViewDay(v => ({ ...v, s: e })) }}
                             style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid ' + (sel ? (e.type === 'match' ? C.match : C.accent) : C.border), background: sel ? (e.type === 'match' ? C.match : C.accent) + '22' : 'transparent', color: sel ? C.text : C.muted, fontWeight: 500, fontSize: 13, cursor: 'pointer' }}>
+                            {e.start_time && <span className="mono" style={{ marginRight: 6 }}>{formatTime(e.start_time)}</span>}
                             {e.label || (e.type === 'match' ? 'Match' : 'Séance')}
                           </button>
                         )
@@ -267,27 +271,36 @@ export default function DashboardCoach({
                         <div style={{ display: 'flex', gap: 10 }}>
                           <button onClick={() => { setDailySessionDraft(JSON.parse(JSON.stringify({ label: viewDay.s.label, duration: viewDay.s.duration, objectif: viewDay.s.objectif, blocs: viewDay.s.blocs || [] }))); setConfirmLibraryAdd(false); setEditingDailySession(viewDay.s.id) }}
                             style={{ background: 'none', border: 'none', color: C.accent, fontSize: 13, fontWeight: 500, cursor: 'pointer', padding: 0 }}>Modifier</button>
-                          <button onClick={() => { setMoveDate(viewDay.dateStr); setMovingId(movingId === viewDay.s.id ? null : viewDay.s.id) }} aria-expanded={movingId === viewDay.s.id}
-                            style={{ background: 'none', border: 'none', color: C.accent, fontSize: 13, fontWeight: 500, cursor: 'pointer', padding: 0 }}>Déplacer</button>
+                          <button onClick={() => { setMoveDate(viewDay.dateStr); setMoveTime(timeInputValue(viewDay.s.start_time)); setMovingId(movingId === viewDay.s.id ? null : viewDay.s.id) }} aria-expanded={movingId === viewDay.s.id}
+                            style={{ background: 'none', border: 'none', color: C.accent, fontSize: 13, fontWeight: 500, cursor: 'pointer', padding: 0 }}>Date et heure</button>
                           <button onClick={() => handleRemoveDailySession(viewDay.s.id)}
                             style={{ background: 'none', border: 'none', color: C.red, fontSize: 13, fontWeight: 500, cursor: 'pointer', padding: 0 }}>Supprimer</button>
                         </div>
                       )}
                     </div>
 
-                    {movingId === viewDay.s.id && !editingDailySession && (
-                      <div role="group" aria-label="Déplacer l'événement" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', background: C.surface, borderRadius: 10, padding: 10, marginBottom: 12 }}>
-                        <label htmlFor="move-date" style={{ fontSize: 13, color: C.muted }}>Nouvelle date</label>
-                        <input id="move-date" type="date" value={moveDate} onChange={e => setMoveDate(e.target.value)}
-                          style={{ background: C.card, border: '1px solid ' + C.border, borderRadius: 8, padding: '7px 10px', color: C.text, fontSize: 13, outline: 'none' }} />
-                        <div style={{ display: 'flex', gap: 8, marginLeft: 'auto' }}>
-                          <button onClick={() => setMovingId(null)}
-                            style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid ' + C.border, background: 'transparent', color: C.muted, fontSize: 13, cursor: 'pointer' }}>Annuler</button>
-                          <button onClick={() => handleMoveDailySession(viewDay.s.id, moveDate)} disabled={!moveDate || moveDate === viewDay.dateStr}
-                            style={{ padding: '7px 12px', borderRadius: 8, border: 'none', background: !moveDate || moveDate === viewDay.dateStr ? C.border : C.accent, color: '#fff', fontWeight: 600, fontSize: 13, cursor: !moveDate || moveDate === viewDay.dateStr ? 'default' : 'pointer' }}>Déplacer</button>
+                    {movingId === viewDay.s.id && !editingDailySession && (() => {
+                      const unchanged = !moveDate || (moveDate === viewDay.dateStr && moveTime === timeInputValue(viewDay.s.start_time))
+                      const fieldStyle = { background: C.card, border: '1px solid ' + C.border, borderRadius: 8, padding: '7px 10px', color: C.text, fontSize: 13, outline: 'none' }
+                      return (
+                        <div role="group" aria-label="Date et heure de l'événement" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', background: C.surface, borderRadius: 10, padding: 10, marginBottom: 12 }}>
+                          <label htmlFor="move-date" style={{ fontSize: 13, color: C.muted }}>Date</label>
+                          <input id="move-date" type="date" value={moveDate} onChange={e => setMoveDate(e.target.value)} style={fieldStyle} />
+                          <label htmlFor="move-time" style={{ fontSize: 13, color: C.muted }}>Heure</label>
+                          <input id="move-time" type="time" step={300} value={moveTime} onChange={e => setMoveTime(e.target.value)} style={fieldStyle} />
+                          {moveTime && (
+                            <button onClick={() => setMoveTime('')} aria-label="Retirer l'heure"
+                              style={{ background: 'none', border: 'none', color: C.muted, fontSize: 12, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}>Sans heure</button>
+                          )}
+                          <div style={{ display: 'flex', gap: 8, marginLeft: 'auto' }}>
+                            <button onClick={() => setMovingId(null)}
+                              style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid ' + C.border, background: 'transparent', color: C.muted, fontSize: 13, cursor: 'pointer' }}>Annuler</button>
+                            <button onClick={() => handleMoveDailySession(viewDay.s.id, moveDate, moveTime)} disabled={unchanged}
+                              style={{ padding: '7px 12px', borderRadius: 8, border: 'none', background: unchanged ? C.border : C.accent, color: '#fff', fontWeight: 600, fontSize: 13, cursor: unchanged ? 'default' : 'pointer' }}>Enregistrer</button>
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      )
+                    })()}
 
                     {editingDailySession === viewDay.s.id ? (
                       <div>
@@ -390,7 +403,10 @@ export default function DashboardCoach({
                           <div className="mono" style={{ width: 42, height: 42, borderRadius: 10, background: C.bg, border: '1px solid ' + (viewDay.s.type === 'match' ? C.match + '80' : C.border), color: viewDay.s.type === 'match' ? C.match : C.muted, display: 'grid', placeItems: 'center', fontSize: 12, fontWeight: 600, flexShrink: 0 }}>{viewDay.date.toLocaleDateString('fr-FR', { weekday: 'short' }).replace('.', '').toUpperCase()}</div>
                           <div style={{ flex: 1, minWidth: 0 }}>
                             <div style={{ fontWeight: 600, fontSize: 15 }}>{viewDay.s.label}</div>
-                            <div style={{ fontSize: 12, color: C.muted }}>{viewDay.s.duration}{viewDay.s.objectif ? ' · ' + viewDay.s.objectif : ''}</div>
+                            <div style={{ fontSize: 12, color: C.muted }}>
+                              {viewDay.s.start_time && <span className="mono" style={{ color: C.text, fontWeight: 600 }}>{formatTime(viewDay.s.start_time)}{viewDay.s.duration || viewDay.s.objectif ? ' · ' : ''}</span>}
+                              {viewDay.s.duration}{viewDay.s.objectif ? (viewDay.s.duration ? ' · ' : '') + viewDay.s.objectif : ''}
+                            </div>
                           </div>
                         </div>
                         {(viewDay.s.blocs || []).map((bloc, bi) => (
@@ -586,7 +602,7 @@ export default function DashboardCoach({
       )}
 
       {dailyPickerFor && (
-        <div onClick={() => { setDailyPickerFor(null); setPickerMode('entrainement'); setMatchOpponent('') }} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 110, padding: 20 }}>
+        <div onClick={() => { setDailyPickerFor(null); setPickerMode('entrainement'); setMatchOpponent(''); setPickerTime('') }} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 110, padding: 20 }}>
           <div onClick={e => e.stopPropagation()} style={{ background: C.card, borderRadius: 16, padding: 20, maxWidth: 420, width: '100%', maxHeight: '80vh', overflowY: 'auto', border: '1px solid ' + C.border }}>
             <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
               <button onClick={() => setPickerMode('entrainement')}
@@ -599,6 +615,13 @@ export default function DashboardCoach({
               </button>
             </div>
 
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
+              <label htmlFor="picker-time" style={{ fontSize: 13, color: C.muted }}>Heure de début</label>
+              <input id="picker-time" type="time" step={300} value={pickerTime} onChange={e => setPickerTime(e.target.value)}
+                style={{ background: C.surface, border: '1px solid ' + C.border, borderRadius: 8, padding: '8px 10px', color: C.text, fontSize: 13, outline: 'none' }} />
+              <span style={{ fontSize: 12, color: C.muted }}>facultatif</span>
+            </div>
+
             {pickerMode === 'entrainement' ? (
               <>
                 <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 14 }}>Choisir une séance de la bibliothèque</div>
@@ -607,7 +630,7 @@ export default function DashboardCoach({
                     Ta bibliothèque est vide — crée une séance dans l'onglet Bibliothèque
                   </div>
                 ) : seanceTemplates.map(t => (
-                  <button key={t.id} onClick={() => assignDailySession(dailyPickerFor.teamId, dailyPickerFor.dateStr, t)}
+                  <button key={t.id} onClick={() => { assignDailySession(dailyPickerFor.teamId, dailyPickerFor.dateStr, t, pickerTime); setPickerTime('') }}
                     style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', textAlign: 'left', padding: '10px 12px', borderRadius: 10, border: '1px solid ' + C.border, background: C.surface, color: C.text, cursor: 'pointer', marginBottom: 8 }}>
                     {t.icon && <span style={{ fontSize: 20 }}>{t.icon}</span>}
                     <div style={{ flex: 1, minWidth: 0 }}>
@@ -623,14 +646,14 @@ export default function DashboardCoach({
                 <input value={matchOpponent} placeholder="Adversaire (optionnel)"
                   onChange={e => setMatchOpponent(e.target.value)}
                   style={{ width: '100%', background: C.surface, border: '1px solid ' + C.border, borderRadius: 8, padding: '10px 12px', color: C.text, fontSize: 13, outline: 'none', boxSizing: 'border-box', marginBottom: 14 }} />
-                <button onClick={() => { assignMatchSession(dailyPickerFor.teamId, dailyPickerFor.dateStr, matchOpponent.trim()); setMatchOpponent('') }}
+                <button onClick={() => { assignMatchSession(dailyPickerFor.teamId, dailyPickerFor.dateStr, matchOpponent.trim(), pickerTime); setMatchOpponent(''); setPickerTime('') }}
                   style={{ width: '100%', padding: 10, borderRadius: 10, border: 'none', background: C.match, color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer', marginBottom: 8 }}>
                   Planifier ce match
                 </button>
               </>
             )}
 
-            <button onClick={() => { setDailyPickerFor(null); setPickerMode('entrainement'); setMatchOpponent('') }}
+            <button onClick={() => { setDailyPickerFor(null); setPickerMode('entrainement'); setMatchOpponent(''); setPickerTime('') }}
               style={{ width: '100%', padding: 10, borderRadius: 10, border: '1px solid ' + C.border, background: 'transparent', color: C.muted, fontSize: 13, cursor: 'pointer', marginTop: 4 }}>
               Annuler
             </button>

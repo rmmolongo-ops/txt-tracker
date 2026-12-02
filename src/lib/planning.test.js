@@ -1,4 +1,22 @@
-import { dayCodeOf, plannedForDate, weekCompliance, nextPlanned } from './planning'
+import { dayCodeOf, plannedForDate, weekCompliance, nextPlanned, formatTime, timeInputValue } from './planning'
+
+test('heure : affichage « 18h30 », valeur de champ « HH:MM », vide sans heure', () => {
+  expect(formatTime('18:30:00')).toBe('18h30')
+  expect(formatTime('09:05:00')).toBe('9h05')
+  expect(formatTime(null)).toBe('')
+  expect(timeInputValue('18:30:00')).toBe('18:30')
+  expect(timeInputValue(null)).toBe('')
+})
+
+test('plannedForDate : événements du jour par heure, ceux sans heure en dernier', () => {
+  const samedi = '2026-10-24'
+  const events = [
+    { id: 'x', team_id: 'b', date: samedi, type: 'entrainement', label: 'Sans heure', created_at: '2026-10-01T08:00:00Z' },
+    { id: 'y', team_id: 'b', date: samedi, type: 'match', label: 'Match', start_time: '15:00:00', created_at: '2026-10-02T08:00:00Z' },
+    { id: 'z', team_id: 'b', date: samedi, type: 'entrainement', label: 'Réveil', start_time: '10:00:00', created_at: '2026-10-03T08:00:00Z' },
+  ]
+  expect(plannedForDate({ teams: [teamB], dateStr: samedi, getProgramForDate, events }).map(e => e.s.label)).toEqual(['Réveil', 'Match', 'Sans heure'])
+})
 
 const teamA = { id: 'a', name: 'U15 A' }
 const teamB = { id: 'b', name: 'U17' }
