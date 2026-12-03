@@ -209,3 +209,80 @@ test('recherche par club ou par responsable', async () => {
   expect(container.textContent).toContain('AS Meudon')
   expect(container.textContent).not.toContain('FO Plaisir')
 })
+
+test('membres du club : nommer un administrateur, et le dernier ne peut être ni rétrogradé ni retiré', async () => {
+  mockClubs = [club({
+    id: 'c1', admins: ['Jean Dupont'],
+    membres: [{ user_id: 'u1', nom: 'Jean Dupont', role: 'admin' }, { user_id: 'u2', nom: 'Sam D', role: 'coach' }],
+  })]
+  await render(<BackofficeClubs />)
+  expect(container.textContent).toContain('Membres du club (2)')
+  expect(container.textContent).toContain('Seul administrateur du club')
+  expect(buttonWithText('Passer dirigeant').disabled).toBe(true)
+  const retirer = () => [...container.querySelectorAll('button')].filter(b => b.textContent === 'Retirer du club')
+  expect(retirer()[0].disabled).toBe(true) // Jean, seul admin
+  expect(retirer()[1].disabled).toBe(false) // Sam
+
+  await act(async () => { buttonWithText('Nommer administrateur').click() })
+  expect(mockCalls.find(c => c.name === 'backoffice_set_club_member_role').args).toEqual({ p_club_id: 'c1', p_user_id: 'u2', p_role: 'admin' })
+})
+
+test('membres du club : retirer demande une confirmation', async () => {
+  mockClubs = [club({
+    id: 'c1', admins: ['Jean Dupont', 'Marie Martin'],
+    membres: [{ user_id: 'u1', nom: 'Jean Dupont', role: 'admin' }, { user_id: 'u3', nom: 'Marie Martin', role: 'admin' }],
+  })]
+  await render(<BackofficeClubs />)
+  expect(container.textContent).not.toContain('Seul administrateur du club')
+  const retirerJean = [...container.querySelectorAll('button')].find(b => b.textContent === 'Retirer du club')
+  await act(async () => { retirerJean.click() })
+  expect(mockCalls.some(c => c.name === 'backoffice_set_club_member_role')).toBe(false)
+  await act(async () => { [...container.querySelectorAll('button')].find(b => b.textContent === 'Retirer').click() })
+  expect(mockCalls.find(c => c.name === 'backoffice_set_club_member_role').args).toEqual({ p_club_id: 'c1', p_user_id: 'u1', p_role: null })
+})
+
+test('équipes sans club : rattachement à un club après confirmation', async () => {
+  mockClubs = [
+    club({ id: 'c1', name: 'FO Plaisir' }),
+    club({ id: 'c2', name: 'AS Meudon' }),
+    { id: null, name: 'Sans club', admins: [], membres: [], teams: [{ id: 't9', name: 'Seniors', joueurs: 14, sans_compte: 0, staff: [{ nom: 'Sam D', role: 'coach' }] }] },
+  ]
+  await render(<BackofficeClubs />)
+  expect(container.textContent).toContain('Équipes sans club (1)')
+  expect(container.textContent).toContain('Seniors')
+  expect(container.textContent).toContain('Clubs (2)') // le pseudo-club n'est pas compté
+
+  const select = container.querySelector('select#club-equipe-t9')
+  expect([...select.options].map(o => o.textContent)).toEqual(['Choisir un club…', 'FO Plaisir', 'AS Meudon'])
+  await act(async () => { select.value = 'c2'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  await act(async () => { buttonWithText('Rattacher').click() })
+  expect(mockCalls.some(c => c.name === 'backoffice_move_team')).toBe(false) // pas sans confirmation
+  expect(container.textContent).toContain('Les administrateurs et dirigeants de AS Meudon pourront gérer l\'équipe')
+
+  await act(async () => { buttonWithText('Confirmer').click() })
+  expect(mockCalls.find(c => c.name === 'backoffice_move_team').args).toEqual({ p_team_id: 't9', p_club_id: 'c2' })
+  expect(mockCalls.filter(c => c.name === 'backoffice_clubs')).toHaveLength(2) // liste rechargée
+})
+
+test('déplacer une équipe : le club actuel n’est pas proposé et la confirmation nomme les deux clubs', async () => {
+  mockClubs = [
+    club({ id: 'c1', name: 'FO Plaisir', teams: [{ id: 't1', name: 'U12', joueurs: 10, staff: [] }] }),
+    club({ id: 'c2', name: 'AS Meudon' }),
+  ]
+  await render(<BackofficeClubs />)
+  expect(container.textContent).not.toContain('Équipes sans club')
+  expect(container.textContent).toContain('Équipes du club (1)')
+  expect(container.querySelector('select#club-equipe-t1')).toBeNull() // replié : rien de rendu
+  await act(async () => {
+    const details = [...container.querySelectorAll('details')].find(d => d.textContent.includes('Équipes du club'))
+    details.open = true
+    details.dispatchEvent(new Event('toggle'))
+  })
+  const select = container.querySelector('select#club-equipe-t1')
+  expect([...select.options].map(o => o.value)).toEqual(['', 'c2'])
+  await act(async () => { select.value = 'c2'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  await act(async () => { buttonWithText('Déplacer').click() })
+  expect(container.textContent).toContain('ceux de FO Plaisir n\'y auront plus accès')
+  await act(async () => { buttonWithText('Confirmer').click() })
+  expect(mockCalls.find(c => c.name === 'backoffice_move_team').args).toEqual({ p_team_id: 't1', p_club_id: 'c2' })
+})

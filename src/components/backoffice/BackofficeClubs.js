@@ -144,13 +144,131 @@ function EditClub({ club, onSave, onCancel }) {
   )
 }
 
-function ClubRow({ club, onRenew, onDelete, onSave }) {
+// Membres du club : nommer un administrateur, rétrograder, retirer. La base refuse de retirer
+// le dernier administrateur ; on l'indique avant même d'essayer.
+const CLUB_ROLE_LABELS = { admin: 'Administrateur', dirigeant: 'Dirigeant', coach: 'Coach' }
+
+export function ClubMembers({ club, onSetRole }) {
+  const members = club.membres || []
+  const adminCount = members.filter(m => m.role === 'admin').length
+  const [busy, setBusy] = useState(null)
+  const [confirmRemove, setConfirmRemove] = useState(null)
+  const [error, setError] = useState(null)
+
+  const change = async (m, role) => {
+    setBusy(m.user_id); setError(null)
+    const message = await onSetRole(club.id, m.user_id, role)
+    setBusy(null); setConfirmRemove(null)
+    if (message) setError(message)
+  }
+
+  const small = { ...btn(false), padding: '5px 10px', fontSize: 12 }
+  return (
+    <details style={{ fontSize: 13 }}>
+      <summary style={{ cursor: 'pointer', color: C.muted }}>Membres du club ({members.length})</summary>
+      <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
+        {members.length === 0 && <div style={{ color: C.muted }}>Aucun membre pour l'instant : le responsable doit d'abord ouvrir son lien administrateur.</div>}
+        {members.map(m => {
+          const lastAdmin = m.role === 'admin' && adminCount <= 1
+          return (
+            <div key={m.user_id} style={{ background: C.surface, borderRadius: 8, padding: '8px 10px', display: 'grid', gap: 6 }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: 500 }}>{m.nom}</span>
+                <Badge color={m.role === 'admin' ? C.accent : C.muted}>{CLUB_ROLE_LABELS[m.role] || m.role}</Badge>
+                <div style={{ flex: 1 }} />
+                {m.role !== 'admin' && (
+                  <button style={small} disabled={busy === m.user_id} onClick={() => change(m, 'admin')}>Nommer administrateur</button>
+                )}
+                {m.role === 'admin' && (
+                  <button style={small} disabled={busy === m.user_id || lastAdmin} onClick={() => change(m, 'dirigeant')}>Passer dirigeant</button>
+                )}
+                <button style={{ ...small, color: C.red, borderColor: C.red + '60' }} disabled={busy === m.user_id || lastAdmin}
+                  onClick={() => setConfirmRemove(m.user_id)}>Retirer du club</button>
+              </div>
+              {lastAdmin && <div style={{ fontSize: 12, color: C.muted }}>Seul administrateur du club : nomme d'abord un autre administrateur pour pouvoir le rétrograder ou le retirer.</div>}
+              {confirmRemove === m.user_id && (
+                <div role="group" aria-label={'Retirer ' + m.nom + ' du club'} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 }}>
+                  Retirer {m.nom} du club ? Ses équipes et son compte ne changent pas.
+                  <button style={small} onClick={() => setConfirmRemove(null)}>Annuler</button>
+                  <button style={{ ...small, background: C.red, borderColor: C.red, color: '#fff' }} disabled={busy === m.user_id} onClick={() => change(m, null)}>Retirer</button>
+                </div>
+              )}
+            </div>
+          )
+        })}
+        {error && <ErrorBox message={error} />}
+      </div>
+    </details>
+  )
+}
+
+// Rattacher une équipe à un club, ou la déplacer : on confirme, car les admins et dirigeants du
+// nouveau club en prennent la gestion (et ceux de l'ancien la perdent).
+export function TeamMove({ team, clubs, currentClub, onMove }) {
+  const [target, setTarget] = useState('')
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const options = clubs.filter(c => c.id !== currentClub?.id)
+  const targetClub = clubs.find(c => c.id === target)
+  const verb = currentClub ? 'Déplacer' : 'Rattacher'
+
+  const submit = async () => {
+    setBusy(true); setError(null)
+    const message = await onMove(team.id, target)
+    setBusy(false)
+    if (message) { setError(message); setConfirming(false) }
+  }
+
+  const small = { ...btn(false), padding: '5px 10px', fontSize: 12 }
+  const id = 'club-equipe-' + team.id
+  return (
+    <div style={{ background: C.surface, borderRadius: 8, padding: '8px 10px', display: 'grid', gap: 6, fontSize: 13 }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <span aria-hidden="true" style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: team.color || C.muted }} />
+        <label htmlFor={id} style={{ fontWeight: 500 }}>{team.name}</label>
+        <span style={{ color: C.muted, fontSize: 12 }}>
+          {team.joueurs || 0} joueur{team.joueurs > 1 ? 's' : ''}
+          {team.sans_compte ? ' + ' + team.sans_compte + ' sans compte' : ''}
+          {' · '}{(team.staff || []).length ? team.staff.map(x => x.nom).join(', ') : 'aucun coach'}
+        </span>
+        <div style={{ flex: 1 }} />
+        {options.length === 0 ? (
+          <span style={{ fontSize: 12, color: C.muted }}>Aucun autre club</span>
+        ) : (
+          <>
+            <select id={id} value={target} onChange={e => { setTarget(e.target.value); setConfirming(false) }}
+              style={{ background: C.card, border: '1px solid ' + C.border, borderRadius: 8, padding: '5px 8px', color: C.text, fontSize: 12 }}>
+              <option value="">{currentClub ? 'Changer de club…' : 'Choisir un club…'}</option>
+              {options.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+            <button style={small} disabled={!target || busy} onClick={() => setConfirming(true)}>{verb}</button>
+          </>
+        )}
+      </div>
+      {confirming && targetClub && (
+        <div role="group" aria-label={verb + ' ' + team.name} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 }}>
+          <span>
+            {verb} « {team.name} » vers {targetClub.name} ? Les administrateurs et dirigeants de {targetClub.name} pourront gérer l'équipe
+            {currentClub ? ', ceux de ' + currentClub.name + ' n\'y auront plus accès' : ''}. Le staff et les joueurs gardent leur accès.
+          </span>
+          <button style={small} onClick={() => setConfirming(false)}>Annuler</button>
+          <button style={{ ...small, background: C.accent, borderColor: C.accent, color: '#fff' }} disabled={busy} onClick={submit}>{busy ? '…' : 'Confirmer'}</button>
+        </div>
+      )}
+      {error && <ErrorBox message={error} />}
+    </div>
+  )
+}
+
+function ClubRow({ club, clubs, onRenew, onDelete, onSave, onSetRole, onMoveTeam }) {
   const status = inviteStatus(club)
   const { label, color } = statusInfo(status)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [editing, setEditing] = useState(false)
+  const [teamsOpen, setTeamsOpen] = useState(false)
   const inv = club.invitation
   // Supprimer un club détacherait ses équipes : réservé aux clubs vides (créés par erreur, jamais ouverts…).
   const canDelete = club.teams.length === 0
@@ -197,6 +315,20 @@ function ClubRow({ club, onRenew, onDelete, onSave }) {
 
       {status === 'attente' && <InviteLink club={club} code={inv.code} />}
 
+      <ClubMembers club={club} onSetRole={onSetRole} />
+
+      {club.teams.length > 0 && (
+        <details style={{ fontSize: 13 }} onToggle={e => setTeamsOpen(e.currentTarget.open)}>
+          <summary style={{ cursor: 'pointer', color: C.muted }}>Équipes du club ({club.teams.length})</summary>
+          {/* Contenu rendu seulement une fois déplié : les listes de clubs ne pèsent pas sur la page. */}
+          {teamsOpen && (
+            <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
+              {club.teams.map(t => <TeamMove key={t.id} team={t} clubs={clubs} currentClub={club} onMove={onMoveTeam} />)}
+            </div>
+          )}
+        </details>
+      )}
+
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <button style={btn(status === 'expire' || status === 'aucun')} disabled={busy} onClick={renew}>
           {busy ? 'Génération…' : status === 'admin' || status === 'utilise' ? 'Inviter un autre administrateur' : 'Générer un nouveau lien'}
@@ -224,6 +356,7 @@ function ClubRow({ club, onRenew, onDelete, onSave }) {
 
 export default function BackofficeClubs() {
   const [clubs, setClubs] = useState(null)
+  const [orphans, setOrphans] = useState([]) // équipes sans club
   const [loadError, setLoadError] = useState(null)
   const [name, setName] = useState('')
   const [responsable, setResponsable] = useState('')
@@ -237,6 +370,7 @@ export default function BackofficeClubs() {
     const { data, error } = await supabase.rpc('backoffice_clubs')
     if (error) { setLoadError(error.message); return }
     setClubs((data || []).filter(c => c.id))
+    setOrphans((data || []).find(c => !c.id)?.teams || [])
   }, [])
 
   useEffect(() => { load() }, [load])
@@ -267,6 +401,20 @@ export default function BackofficeClubs() {
     if (!data?.length) return 'Suppression refusée'
     if (created?.club.id === clubId) setCreated(null)
     setClubs(prev => prev.filter(c => c.id !== clubId))
+    return null
+  }
+
+  const setRole = async (clubId, userId, role) => {
+    const { error } = await supabase.rpc('backoffice_set_club_member_role', { p_club_id: clubId, p_user_id: userId, p_role: role })
+    if (error) return error.message
+    await load()
+    return null
+  }
+
+  const moveTeam = async (teamId, clubId) => {
+    const { error } = await supabase.rpc('backoffice_move_team', { p_team_id: teamId, p_club_id: clubId })
+    if (error) return error.message
+    await load()
     return null
   }
 
@@ -319,6 +467,18 @@ export default function BackofficeClubs() {
         )}
       </Section>
 
+      {orphans.length > 0 && (
+        <Section title={`Équipes sans club (${orphans.length})`}>
+          <div style={{ fontSize: 12, color: C.muted, marginBottom: 8 }}>
+            Ces équipes ne dépendent d'aucun club : seul leur staff peut les gérer. Rattache-les au club concerné.
+          </div>
+          <div style={{ display: 'grid', gap: 6, background: C.card, border: '1px solid ' + C.border, borderRadius: 14, padding: 12 }}>
+            {clubs.length === 0 && <div style={{ fontSize: 13, color: C.muted }}>Crée d'abord un club ci-dessus.</div>}
+            {orphans.map(t => <TeamMove key={t.id} team={t} clubs={clubs} currentClub={null} onMove={moveTeam} />)}
+          </div>
+        </Section>
+      )}
+
       <Section title={`Clubs (${clubs.length})`}
         actions={<input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Rechercher un club ou un responsable…" aria-label="Rechercher un club ou un responsable" style={{ ...searchInputStyle, flex: '0 1 320px' }} />}>
         {clubs.length > 0 && (
@@ -330,7 +490,7 @@ export default function BackofficeClubs() {
         )}
         {visible.length === 0 && <div style={{ color: C.muted, fontSize: 14 }}>{clubs.length ? 'Aucun résultat.' : 'Aucun club pour le moment.'}</div>}
         <div style={{ display: 'grid', gap: 12 }}>
-          {visible.map(club => <ClubRow key={club.id} club={club} onRenew={renew} onDelete={remove} onSave={save} />)}
+          {visible.map(club => <ClubRow key={club.id} club={club} clubs={clubs} onRenew={renew} onDelete={remove} onSave={save} onSetRole={setRole} onMoveTeam={moveTeam} />)}
         </div>
       </Section>
     </div>
