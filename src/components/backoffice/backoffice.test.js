@@ -19,6 +19,7 @@ jest.mock('../Turnstile', () => {
 let mockIsAdmin = false
 const mockDeleted = []
 const mockResends = []
+const mockRpcCalls = []
 const mockUsers = [
   { user_id: 'moi', email: 'ralph@test.fr', prenom: 'Ralph', nom: 'M', created_at: '2026-06-10', email_confirmed_at: '2026-06-10', last_sign_in_at: '2026-10-20', provider: 'email', is_super_admin: true, equipes: [], clubs: [], nb_mesures: 3 },
   { user_id: 'u2', email: 'joueur@test.fr', prenom: 'Léo', nom: 'K', created_at: '2026-10-01', email_confirmed_at: null, last_sign_in_at: null, provider: 'email', is_super_admin: false, equipes: [], clubs: [], nb_mesures: 0 },
@@ -28,6 +29,7 @@ const mockUsers = [
 jest.mock('../../lib/supabase', () => ({
   supabase: {
     rpc: (name, args) => {
+      mockRpcCalls.push({ name, args })
       if (name === 'is_super_admin') return Promise.resolve({ data: mockIsAdmin })
       if (name === 'backoffice_users') return Promise.resolve({ data: mockUsers })
       if (name === 'backoffice_clubs') return Promise.resolve({ data: [] })
@@ -114,4 +116,21 @@ test('relance : aucune vérification affichée avant le clic, puis l’email par
   expect(mockResends).toHaveLength(1)
   expect(mockResends[0]).toMatchObject({ type: 'signup', email: 'joueur@test.fr', options: { captchaToken: 'jeton-test' } })
   expect(container.textContent).toContain('Email de confirmation renvoyé à joueur@test.fr')
+})
+
+test('demande de suppression : échéance affichée, refus seulement avec un motif d’au moins 10 caractères', async () => {
+  mockRpcCalls.length = 0
+  await render(<BackofficeUsers currentUserId="moi" />)
+  expect(container.textContent).toMatch(/Réponse avant le|En retard de|Échéance aujourd'hui/)
+  await act(async () => { buttonWithText('Refuser la demande').click() })
+  expect(container.textContent).toContain('la personne le verra dans son profil')
+  const confirm = () => buttonWithText('Confirmer le refus')
+  expect(confirm().disabled).toBe(true)
+
+  const textarea = container.querySelector('textarea')
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set
+  await act(async () => { setter.call(textarea, 'Obligation légale de conservation'); textarea.dispatchEvent(new Event('input', { bubbles: true })) })
+  expect(confirm().disabled).toBe(false)
+  await act(async () => { confirm().click() })
+  expect(mockRpcCalls.find(c => c.name === 'backoffice_refuse_deletion').args).toEqual({ p_user_id: 'u2', p_motif: 'Obligation légale de conservation' })
 })

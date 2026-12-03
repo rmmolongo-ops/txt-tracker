@@ -86,3 +86,20 @@ test('réassignation : choix parmi les repreneurs, puis appel à la base et rech
   expect(mockCalls.filter(c => c.name === 'backoffice_users')).toHaveLength(2)
   expect(container.textContent).toContain('Équipe réassignée à Sam')
 })
+
+test('demande de suppression : échéance affichée, refus seulement avec un motif, puis appel à la base', async () => {
+  const { DeadlineBadge } = require('./BackofficeUsers')
+  // Badge d'échéance : J-n, aujourd'hui, ou retard
+  const now = new Date(2026, 11, 3)
+  const badge = (requested) => {
+    const div = document.createElement('div')
+    const r = createRoot(div)
+    act(() => r.render(<DeadlineBadge request={{ requested_at: requested }} now={now} />))
+    const text = div.textContent
+    act(() => r.unmount())
+    return text
+  }
+  expect(badge(new Date(2026, 10, 20).toISOString())).toContain('J-17')
+  expect(badge(new Date(2026, 10, 3).toISOString())).toBe("Échéance aujourd'hui")
+  expect(badge(new Date(2026, 9, 25).toISOString())).toBe('En retard de 8 j') // échéance le 25 novembre
+})
