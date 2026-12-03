@@ -3,10 +3,11 @@ import { supabase } from '../../lib/supabase'
 import { C, ROLE_CONFIG } from '../../lib/constants'
 import { Section, Chip, Badge, formatDate, searchInputStyle, Loading, ErrorBox } from './ui'
 import Turnstile from '../Turnstile'
+import { deletionDeadline, daysLeft, isPending } from '../../lib/rgpd'
 
 const FILTERS = [
   { id: 'tous', label: 'Tous', test: () => true },
-  { id: 'suppression', label: 'Suppression demandée', test: u => !!u.deletionRequest },
+  { id: 'suppression', label: 'Suppression demandée', test: u => isPending(u.deletionRequest) },
   { id: 'non_confirmes', label: 'Email non confirmé', test: u => !u.email_confirmed_at },
   { id: 'sans_equipe', label: 'Sans équipe', test: u => u.equipes.length === 0 },
   { id: 'multi_clubs', label: 'Plusieurs clubs', test: u => new Set(u.equipes.map(e => e.club)).size > 1 },
@@ -29,6 +30,45 @@ export const ownerCandidates = (users, team, currentOwnerId) => users.filter(u =
 export const soleAdminClubs = (users, user) => (user.clubs || [])
   .filter(c => c.role === 'admin')
   .filter(c => !users.some(o => o.user_id !== user.user_id && (o.clubs || []).some(x => x.club_id === c.club_id && x.role === 'admin')))
+
+// Échéance d'une demande en attente : rouge en retard ou le jour même, orange à 7 jours ou moins.
+export function DeadlineBadge({ request, now = new Date() }) {
+  const deadline = deletionDeadline(request.requested_at)
+  const left = daysLeft(deadline, now)
+  const color = left <= 0 ? C.red : left <= 7 ? C.gold : C.muted
+  const text = left < 0 ? `En retard de ${-left} j` : left === 0 ? "Échéance aujourd'hui" : `Réponse avant le ${formatDate(deadline)} (J-${left})`
+  return <Badge color={color}>{text}</Badge>
+}
+
+function RefuseDeletion({ user, onRefuse, onCancel }) {
+  const [motif, setMotif] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const ok = motif.trim().length >= 10
+  const submit = async () => {
+    setBusy(true); setError(null)
+    const message = await onRefuse(user, motif.trim())
+    setBusy(false)
+    if (message) setError(message)
+  }
+  return (
+    <div role="group" aria-label="Refuser la demande de suppression" style={{ marginTop: 12, background: C.surface, border: '1px solid ' + C.border, borderRadius: 10, padding: 12, display: 'grid', gap: 8 }}>
+      <label style={{ fontSize: 13, lineHeight: 1.5 }}>
+        Motif du refus — <strong>la personne le verra dans son profil</strong>, avec la mention de son droit de saisir la CNIL.
+        <textarea value={motif} onChange={e => setMotif(e.target.value)} maxLength={1000} rows={3}
+          placeholder="Ex : tes données de facturation doivent être conservées 10 ans (obligation comptable)…"
+          style={{ display: 'block', width: '100%', marginTop: 6, background: C.card, border: '1px solid ' + C.border, borderRadius: 8, padding: '8px 10px', color: C.text, fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box', resize: 'vertical' }} />
+      </label>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <button onClick={onCancel} style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid ' + C.border, background: 'transparent', color: C.muted, fontSize: 13, cursor: 'pointer' }}>Annuler</button>
+        <button onClick={submit} disabled={!ok || busy}
+          style={{ padding: '7px 12px', borderRadius: 8, border: 'none', background: C.accent, color: '#fff', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}>{busy ? 'Enregistrement…' : 'Confirmer le refus'}</button>
+        {!ok && <span style={{ fontSize: 12, color: C.muted }}>10 caractères minimum</span>}
+      </div>
+      {error && <ErrorBox message={error} />}
+    </div>
+  )
+}
 
 function ReassignTeam({ team, candidates, onReassign }) {
   const [target, setTarget] = useState('')
@@ -77,11 +117,12 @@ export default function BackofficeUsers({ currentUserId }) {
   // n'est lancée qu'au clic sur « Relancer l'email », sous le compte concerné, et l'envoi part dès
   // qu'elle est validée ; elle reste invisible quand Cloudflare n'a pas besoin d'intervention.
   const [resendTarget, setResendTarget] = useState(null)
+  const [refuseTarget, setRefuseTarget] = useState(null)
 
   const load = useCallback(async () => {
     const [{ data, error: e }, { data: requests }] = await Promise.all([
       supabase.rpc('backoffice_users'),
-      supabase.from('account_deletion_requests').select('user_id, reason, requested_at'),
+      supabase.from('account_deletion_requests').select('user_id, reason, requested_at, status, decided_at, decision_reason'),
     ])
     if (e) { setError(e.message); return }
     const byUser = new Map((requests || []).map(r => [r.user_id, r]))
@@ -89,6 +130,15 @@ export default function BackofficeUsers({ currentUserId }) {
   }, [])
 
   useEffect(() => { load() }, [load])
+
+  const refuse = async (u, motif) => {
+    const { error: e } = await supabase.rpc('backoffice_refuse_deletion', { p_user_id: u.user_id, p_motif: motif })
+    if (e) return e.message
+    setRefuseTarget(null)
+    setNotice({ text: 'Demande refusée : ' + u.email + ' verra le motif dans son profil.' })
+    await load()
+    return null
+  }
 
   const reassign = async (teamId, newOwnerId) => {
     const { error: e } = await supabase.rpc('backoffice_reassign_team', { p_team_id: teamId, p_user_id: newOwnerId })
@@ -152,9 +202,11 @@ export default function BackofficeUsers({ currentUserId }) {
                 <div style={{ flex: '1 1 260px', minWidth: 0 }}>
                   <div style={{ fontWeight: 600, fontSize: 15 }}>
                     {displayName(u)} {u.is_super_admin && <Badge color={C.accent}>Super admin</Badge>}
-                    {u.deletionRequest && <> <Badge color={C.red}>Suppression demandée le {formatDate(u.deletionRequest.requested_at)}</Badge></>}
+                    {isPending(u.deletionRequest) && <> <Badge color={C.red}>Suppression demandée le {formatDate(u.deletionRequest.requested_at)}</Badge> <DeadlineBadge request={u.deletionRequest} /></>}
+                    {u.deletionRequest && !isPending(u.deletionRequest) && <> <Badge>Demande de suppression refusée le {formatDate(u.deletionRequest.decided_at)}</Badge></>}
                   </div>
                   {u.deletionRequest?.reason && <div style={{ fontSize: 13, marginTop: 2 }}><span style={{ color: C.muted }}>Raison : </span>{u.deletionRequest.reason}</div>}
+                  {u.deletionRequest?.decision_reason && <div style={{ fontSize: 13, marginTop: 2 }}><span style={{ color: C.muted }}>Motif du refus : </span>{u.deletionRequest.decision_reason}</div>}
                   <div style={{ fontSize: 13, color: C.muted, wordBreak: 'break-all' }}>{u.email}</div>
                   <div style={{ fontSize: 12, color: C.muted, marginTop: 4 }}>
                     Inscrit le {formatDate(u.created_at)} · {u.provider === 'google' ? 'Google' : 'Email'}
@@ -168,12 +220,18 @@ export default function BackofficeUsers({ currentUserId }) {
                     <button onClick={() => { setNotice(null); setResendTarget(u.user_id) }} disabled={busy === u.user_id || resendTarget === u.user_id}
                       style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid ' + C.border, background: 'transparent', color: C.text, fontSize: 13, cursor: 'pointer' }}>{busy === u.user_id ? 'Envoi…' : resendTarget === u.user_id ? 'Vérification…' : "Relancer l'email"}</button>
                   )}
+                  {isPending(u.deletionRequest) && refuseTarget !== u.user_id && (
+                    <button onClick={() => { setNotice(null); setConfirmDelete(null); setRefuseTarget(u.user_id) }}
+                      style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid ' + C.border, background: 'transparent', color: C.text, fontSize: 13, cursor: 'pointer' }}>Refuser la demande</button>
+                  )}
                   {!self && !u.is_super_admin && (
-                    <button onClick={() => setConfirmDelete(u.user_id)} disabled={busy === u.user_id}
+                    <button onClick={() => { setRefuseTarget(null); setConfirmDelete(u.user_id) }} disabled={busy === u.user_id}
                       style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid ' + C.red + '60', background: 'transparent', color: C.red, fontSize: 13, cursor: 'pointer' }}>Supprimer</button>
                   )}
                 </div>
               </div>
+
+              {refuseTarget === u.user_id && <RefuseDeletion user={u} onRefuse={refuse} onCancel={() => setRefuseTarget(null)} />}
 
               {resendTarget === u.user_id && (
                 <div style={{ marginTop: 10 }}>

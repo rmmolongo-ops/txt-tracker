@@ -2,6 +2,15 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { C, ROLE_CONFIG } from '../../lib/constants'
 import { StatTile, Section, formatDate, searchInputStyle, Loading, ErrorBox } from './ui'
+import { deletionDeadline, daysLeft, isPending } from '../../lib/rgpd'
+
+// Échéance la plus proche parmi les demandes de suppression en attente (onglet Comptes pour agir).
+const nextDeadlineHint = (pending) => {
+  if (!pending.length) return 'aucune demande en attente'
+  const deadline = deletionDeadline(pending[0].requested_at)
+  const left = daysLeft(deadline)
+  return left < 0 ? `⚠ en retard de ${-left} j` : `échéance le ${formatDate(deadline)}`
+}
 
 // Vue d'ensemble : chiffres clés, puis tous les clubs avec leurs équipes, effectifs, staff et activité.
 export default function BackofficeOverview() {
@@ -9,10 +18,16 @@ export default function BackofficeOverview() {
   const [totaux, setTotaux] = useState(null)
   const [error, setError] = useState(null)
   const [query, setQuery] = useState('')
+  const [pending, setPending] = useState([]) // demandes de suppression en attente
 
   useEffect(() => {
-    Promise.all([supabase.rpc('backoffice_clubs'), supabase.rpc('backoffice_stats', { p_weeks: 4 })])
-      .then(([c, s]) => {
+    Promise.all([
+      supabase.rpc('backoffice_clubs'),
+      supabase.rpc('backoffice_stats', { p_weeks: 4 }),
+      supabase.from('account_deletion_requests').select('requested_at, status'),
+    ])
+      .then(([c, s, r]) => {
+        setPending((r?.data || []).filter(isPending).sort((a, b) => a.requested_at.localeCompare(b.requested_at)))
         if (c.error || s.error) { setError((c.error || s.error).message); return }
         setClubs(c.data || [])
         setTotaux(s.data?.totaux || null)
@@ -37,6 +52,7 @@ export default function BackofficeOverview() {
           <StatTile label="Équipes" value={totaux.equipes} />
           <StatTile label="Joueurs sans compte" value={totaux.sans_compte} />
           <StatTile label="Erreurs (7 j)" value={totaux.erreurs_7j} />
+          <StatTile label="Suppressions à traiter" value={pending.length} hint={nextDeadlineHint(pending)} />
         </div>
       )}
 

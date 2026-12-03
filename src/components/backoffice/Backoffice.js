@@ -7,6 +7,7 @@ import BackofficeClubs from './BackofficeClubs'
 import BackofficeStats from './BackofficeStats'
 import BackofficeErrors from './BackofficeErrors'
 import BackofficeReports from './BackofficeReports'
+import BackofficeJournal from './BackofficeJournal'
 
 // Back-office (/backoffice) : pilotage de toute l'appli, réservé au super admin.
 // L'adresse ne protège rien : chaque donnée vient d'une fonction de la base qui vérifie le rôle.
@@ -17,6 +18,7 @@ const TABS = [
   { id: 'stats', label: 'Statistiques' },
   { id: 'signalements', label: 'Signalements' },
   { id: 'erreurs', label: 'Erreurs' },
+  { id: 'journal', label: 'Journal' },
 ]
 
 export default function Backoffice({ user, onSignOut }) {
@@ -78,6 +80,7 @@ export default function Backoffice({ user, onSignOut }) {
         {tab === 'stats' && <BackofficeStats />}
         {tab === 'signalements' && <BackofficeReports />}
         {tab === 'erreurs' && <BackofficeErrors />}
+        {tab === 'journal' && <BackofficeJournal />}
       </main>
     </div>
   )
