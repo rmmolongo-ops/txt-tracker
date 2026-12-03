@@ -209,3 +209,34 @@ test('recherche par club ou par responsable', async () => {
   expect(container.textContent).toContain('AS Meudon')
   expect(container.textContent).not.toContain('FO Plaisir')
 })
+
+test('membres du club : nommer un administrateur, et le dernier ne peut être ni rétrogradé ni retiré', async () => {
+  mockClubs = [club({
+    id: 'c1', admins: ['Jean Dupont'],
+    membres: [{ user_id: 'u1', nom: 'Jean Dupont', role: 'admin' }, { user_id: 'u2', nom: 'Sam D', role: 'coach' }],
+  })]
+  await render(<BackofficeClubs />)
+  expect(container.textContent).toContain('Membres du club (2)')
+  expect(container.textContent).toContain('Seul administrateur du club')
+  expect(buttonWithText('Passer dirigeant').disabled).toBe(true)
+  const retirer = () => [...container.querySelectorAll('button')].filter(b => b.textContent === 'Retirer du club')
+  expect(retirer()[0].disabled).toBe(true) // Jean, seul admin
+  expect(retirer()[1].disabled).toBe(false) // Sam
+
+  await act(async () => { buttonWithText('Nommer administrateur').click() })
+  expect(mockCalls.find(c => c.name === 'backoffice_set_club_member_role').args).toEqual({ p_club_id: 'c1', p_user_id: 'u2', p_role: 'admin' })
+})
+
+test('membres du club : retirer demande une confirmation', async () => {
+  mockClubs = [club({
+    id: 'c1', admins: ['Jean Dupont', 'Marie Martin'],
+    membres: [{ user_id: 'u1', nom: 'Jean Dupont', role: 'admin' }, { user_id: 'u3', nom: 'Marie Martin', role: 'admin' }],
+  })]
+  await render(<BackofficeClubs />)
+  expect(container.textContent).not.toContain('Seul administrateur du club')
+  const retirerJean = [...container.querySelectorAll('button')].find(b => b.textContent === 'Retirer du club')
+  await act(async () => { retirerJean.click() })
+  expect(mockCalls.some(c => c.name === 'backoffice_set_club_member_role')).toBe(false)
+  await act(async () => { [...container.querySelectorAll('button')].find(b => b.textContent === 'Retirer').click() })
+  expect(mockCalls.find(c => c.name === 'backoffice_set_club_member_role').args).toEqual({ p_club_id: 'c1', p_user_id: 'u1', p_role: null })
+})

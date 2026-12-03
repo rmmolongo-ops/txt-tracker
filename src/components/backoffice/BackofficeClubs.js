@@ -144,7 +144,65 @@ function EditClub({ club, onSave, onCancel }) {
   )
 }
 
-function ClubRow({ club, onRenew, onDelete, onSave }) {
+// Membres du club : nommer un administrateur, rétrograder, retirer. La base refuse de retirer
+// le dernier administrateur ; on l'indique avant même d'essayer.
+const CLUB_ROLE_LABELS = { admin: 'Administrateur', dirigeant: 'Dirigeant', coach: 'Coach' }
+
+export function ClubMembers({ club, onSetRole }) {
+  const members = club.membres || []
+  const adminCount = members.filter(m => m.role === 'admin').length
+  const [busy, setBusy] = useState(null)
+  const [confirmRemove, setConfirmRemove] = useState(null)
+  const [error, setError] = useState(null)
+
+  const change = async (m, role) => {
+    setBusy(m.user_id); setError(null)
+    const message = await onSetRole(club.id, m.user_id, role)
+    setBusy(null); setConfirmRemove(null)
+    if (message) setError(message)
+  }
+
+  const small = { ...btn(false), padding: '5px 10px', fontSize: 12 }
+  return (
+    <details style={{ fontSize: 13 }}>
+      <summary style={{ cursor: 'pointer', color: C.muted }}>Membres du club ({members.length})</summary>
+      <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
+        {members.length === 0 && <div style={{ color: C.muted }}>Aucun membre pour l'instant : le responsable doit d'abord ouvrir son lien administrateur.</div>}
+        {members.map(m => {
+          const lastAdmin = m.role === 'admin' && adminCount <= 1
+          return (
+            <div key={m.user_id} style={{ background: C.surface, borderRadius: 8, padding: '8px 10px', display: 'grid', gap: 6 }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: 500 }}>{m.nom}</span>
+                <Badge color={m.role === 'admin' ? C.accent : C.muted}>{CLUB_ROLE_LABELS[m.role] || m.role}</Badge>
+                <div style={{ flex: 1 }} />
+                {m.role !== 'admin' && (
+                  <button style={small} disabled={busy === m.user_id} onClick={() => change(m, 'admin')}>Nommer administrateur</button>
+                )}
+                {m.role === 'admin' && (
+                  <button style={small} disabled={busy === m.user_id || lastAdmin} onClick={() => change(m, 'dirigeant')}>Passer dirigeant</button>
+                )}
+                <button style={{ ...small, color: C.red, borderColor: C.red + '60' }} disabled={busy === m.user_id || lastAdmin}
+                  onClick={() => setConfirmRemove(m.user_id)}>Retirer du club</button>
+              </div>
+              {lastAdmin && <div style={{ fontSize: 12, color: C.muted }}>Seul administrateur du club : nomme d'abord un autre administrateur pour pouvoir le rétrograder ou le retirer.</div>}
+              {confirmRemove === m.user_id && (
+                <div role="group" aria-label={'Retirer ' + m.nom + ' du club'} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 }}>
+                  Retirer {m.nom} du club ? Ses équipes et son compte ne changent pas.
+                  <button style={small} onClick={() => setConfirmRemove(null)}>Annuler</button>
+                  <button style={{ ...small, background: C.red, borderColor: C.red, color: '#fff' }} disabled={busy === m.user_id} onClick={() => change(m, null)}>Retirer</button>
+                </div>
+              )}
+            </div>
+          )
+        })}
+        {error && <ErrorBox message={error} />}
+      </div>
+    </details>
+  )
+}
+
+function ClubRow({ club, onRenew, onDelete, onSave, onSetRole }) {
   const status = inviteStatus(club)
   const { label, color } = statusInfo(status)
   const [busy, setBusy] = useState(false)
@@ -196,6 +254,8 @@ function ClubRow({ club, onRenew, onDelete, onSave }) {
       </div>
 
       {status === 'attente' && <InviteLink club={club} code={inv.code} />}
+
+      <ClubMembers club={club} onSetRole={onSetRole} />
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <button style={btn(status === 'expire' || status === 'aucun')} disabled={busy} onClick={renew}>
@@ -270,6 +330,13 @@ export default function BackofficeClubs() {
     return null
   }
 
+  const setRole = async (clubId, userId, role) => {
+    const { error } = await supabase.rpc('backoffice_set_club_member_role', { p_club_id: clubId, p_user_id: userId, p_role: role })
+    if (error) return error.message
+    await load()
+    return null
+  }
+
   const save = async (clubId, changes) => {
     const duplicate = clubs.some(c => c.id !== clubId && c.name.toLowerCase() === changes.name.toLowerCase())
     if (duplicate) return 'Un club porte déjà ce nom : ' + changes.name
@@ -330,7 +397,7 @@ export default function BackofficeClubs() {
         )}
         {visible.length === 0 && <div style={{ color: C.muted, fontSize: 14 }}>{clubs.length ? 'Aucun résultat.' : 'Aucun club pour le moment.'}</div>}
         <div style={{ display: 'grid', gap: 12 }}>
-          {visible.map(club => <ClubRow key={club.id} club={club} onRenew={renew} onDelete={remove} onSave={save} />)}
+          {visible.map(club => <ClubRow key={club.id} club={club} onRenew={renew} onDelete={remove} onSave={save} onSetRole={setRole} />)}
         </div>
       </Section>
     </div>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { C, ROLE_CONFIG } from '../../lib/constants'
 import { Section, Chip, Badge, formatDate, searchInputStyle, Loading, ErrorBox } from './ui'
@@ -17,6 +17,53 @@ const CLUB_ROLES = { admin: 'Administrateur', dirigeant: 'Dirigeant', coach: 'Co
 
 const displayName = u => `${u.prenom || ''} ${u.nom || ''}`.trim() || '(sans nom)'
 
+// Qui peut reprendre une équipe : administrateurs et dirigeants de son club, coachs et dirigeants
+// de l'équipe (la base applique la même règle).
+export const ownerCandidates = (users, team, currentOwnerId) => users.filter(u =>
+  u.user_id !== currentOwnerId && (
+    (u.equipes || []).some(e => e.team_id === team.team_id && ['coach', 'dirigeant'].includes(e.role)) ||
+    (team.club_id && (u.clubs || []).some(c => c.club_id === team.club_id && ['admin', 'dirigeant'].includes(c.role)))
+  ))
+
+// Clubs dont la personne est le seul administrateur.
+export const soleAdminClubs = (users, user) => (user.clubs || [])
+  .filter(c => c.role === 'admin')
+  .filter(c => !users.some(o => o.user_id !== user.user_id && (o.clubs || []).some(x => x.club_id === c.club_id && x.role === 'admin')))
+
+function ReassignTeam({ team, candidates, onReassign }) {
+  const [target, setTarget] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const submit = async () => {
+    setBusy(true); setError(null)
+    const message = await onReassign(team.team_id, target)
+    setBusy(false)
+    if (message) setError(message)
+  }
+  const id = 'proprio-' + team.team_id
+  return (
+    <div style={{ display: 'grid', gap: 6 }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
+        <label htmlFor={id} style={{ minWidth: 160 }}>{team.team} <span style={{ color: C.muted }}>({team.club || 'sans club'})</span></label>
+        {candidates.length === 0 ? (
+          <span style={{ fontSize: 12, color: C.gold }}>Aucun repreneur possible : invite d'abord un coach dans l'équipe ou un administrateur dans le club.</span>
+        ) : (
+          <>
+            <select id={id} value={target} onChange={e => setTarget(e.target.value)}
+              style={{ background: C.surface, border: '1px solid ' + C.border, borderRadius: 8, padding: '6px 8px', color: C.text, fontSize: 13 }}>
+              <option value="">Choisir le nouveau propriétaire…</option>
+              {candidates.map(c => <option key={c.user_id} value={c.user_id}>{displayName(c)} · {c.email}</option>)}
+            </select>
+            <button onClick={submit} disabled={!target || busy}
+              style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid ' + C.accent, background: C.accent, color: '#fff', fontSize: 13, cursor: 'pointer' }}>{busy ? 'Réassignation…' : 'Réassigner'}</button>
+          </>
+        )}
+      </div>
+      {error && <ErrorBox message={error} />}
+    </div>
+  )
+}
+
 // Comptes : recherche, filtres, détail des équipes et rôles, relance d'email, suppression.
 export default function BackofficeUsers({ currentUserId }) {
   const [users, setUsers] = useState(null)
@@ -31,16 +78,26 @@ export default function BackofficeUsers({ currentUserId }) {
   // qu'elle est validée ; elle reste invisible quand Cloudflare n'a pas besoin d'intervention.
   const [resendTarget, setResendTarget] = useState(null)
 
-  useEffect(() => {
-    Promise.all([
+  const load = useCallback(async () => {
+    const [{ data, error: e }, { data: requests }] = await Promise.all([
       supabase.rpc('backoffice_users'),
       supabase.from('account_deletion_requests').select('user_id, reason, requested_at'),
-    ]).then(([{ data, error: e }, { data: requests }]) => {
-      if (e) { setError(e.message); return }
-      const byUser = new Map((requests || []).map(r => [r.user_id, r]))
-      setUsers((data || []).map(u => ({ ...u, deletionRequest: byUser.get(u.user_id) || null })))
-    })
+    ])
+    if (e) { setError(e.message); return }
+    const byUser = new Map((requests || []).map(r => [r.user_id, r]))
+    setUsers((data || []).map(u => ({ ...u, equipes_proprietaire: u.equipes_proprietaire || [], deletionRequest: byUser.get(u.user_id) || null })))
   }, [])
+
+  useEffect(() => { load() }, [load])
+
+  const reassign = async (teamId, newOwnerId) => {
+    const { error: e } = await supabase.rpc('backoffice_reassign_team', { p_team_id: teamId, p_user_id: newOwnerId })
+    if (e) return e.message
+    const owner = users.find(x => x.user_id === newOwnerId)
+    setNotice({ text: 'Équipe réassignée à ' + (owner ? displayName(owner) : 'son nouveau propriétaire') })
+    await load()
+    return null
+  }
 
   const visible = useMemo(() => {
     if (!users) return []
@@ -86,6 +143,9 @@ export default function BackofficeUsers({ currentUserId }) {
         {visible.map(u => {
           const self = u.user_id === currentUserId
           const multiClub = new Set(u.equipes.map(e => e.club)).size > 1
+          const owned = u.equipes_proprietaire
+          const soleAdmin = soleAdminClubs(users, u)
+          const blocked = owned.length > 0 || soleAdmin.length > 0
           return (
             <div key={u.user_id} style={{ background: C.card, border: '1px solid ' + C.border, borderRadius: 12, padding: '12px 16px' }}>
               <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', flexWrap: 'wrap' }}>
@@ -130,17 +190,37 @@ export default function BackofficeUsers({ currentUserId }) {
                   {u.clubs.map((c, i) => <Badge key={'c' + i} color={C.accent}>{c.club} · {CLUB_ROLES[c.role] || c.role} du club</Badge>)}
                   {u.equipes.map((e, i) => <Badge key={'e' + i}>{e.team} ({e.club || 'sans club'}) · {ROLE_CONFIG[e.role]?.label || e.role}</Badge>)}
                   {multiClub && <Badge color={C.gold}>Présent dans plusieurs clubs</Badge>}
+                  {soleAdmin.map(c => <Badge key={'s' + c.club_id} color={C.gold}>Seul administrateur de {c.club}</Badge>)}
                 </div>
+              )}
+
+              {owned.length > 0 && (
+                <details style={{ marginTop: 10 }}>
+                  <summary style={{ cursor: 'pointer', fontSize: 13, color: C.muted }}>Propriétaire de {owned.length} équipe{owned.length > 1 ? 's' : ''}</summary>
+                  <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+                    {owned.map(t => <ReassignTeam key={t.team_id} team={t} candidates={ownerCandidates(users, t, u.user_id)} onReassign={reassign} />)}
+                  </div>
+                </details>
               )}
 
               {confirmDelete === u.user_id && (
                 <div role="alertdialog" aria-label="Confirmer la suppression" style={{ marginTop: 12, background: C.red + '12', border: '1px solid ' + C.red + '50', borderRadius: 10, padding: 12 }}>
-                  <div style={{ fontSize: 13, lineHeight: 1.5, marginBottom: 10 }}>
-                    Supprimer définitivement le compte <strong>{u.email}</strong> ? Son profil, ses mesures et ses séances seront effacés. Cette action est irréversible.
-                  </div>
+                  {blocked ? (
+                    <div style={{ fontSize: 13, lineHeight: 1.5, marginBottom: 10 }}>
+                      Impossible de supprimer <strong>{u.email}</strong> pour l'instant :
+                      <ul style={{ margin: '6px 0 0', paddingLeft: 20 }}>
+                        {owned.length > 0 && <li>réassigne d'abord {owned.length > 1 ? 'ses ' + owned.length + ' équipes' : 'son équipe'} (menu « Propriétaire de… » ci-dessus) ;</li>}
+                        {soleAdmin.map(c => <li key={c.club_id}>nomme un autre administrateur du club {c.club} (onglet Clubs, « Membres du club »).</li>)}
+                      </ul>
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 13, lineHeight: 1.5, marginBottom: 10 }}>
+                      Supprimer définitivement le compte <strong>{u.email}</strong> ? Son profil, ses mesures et ses séances seront effacés. Cette action est irréversible.
+                    </div>
+                  )}
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button onClick={() => setConfirmDelete(null)} style={{ flex: 1, padding: 9, borderRadius: 8, border: '1px solid ' + C.border, background: 'transparent', color: C.muted, fontSize: 13, cursor: 'pointer' }}>Annuler</button>
-                    <button onClick={() => remove(u)} disabled={busy === u.user_id} style={{ flex: 1, padding: 9, borderRadius: 8, border: 'none', background: C.red, color: '#fff', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}>Supprimer définitivement</button>
+                    <button onClick={() => remove(u)} disabled={busy === u.user_id || blocked} style={{ flex: 1, padding: 9, borderRadius: 8, border: 'none', background: C.red, color: '#fff', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}>Supprimer définitivement</button>
                   </div>
                 </div>
               )}
