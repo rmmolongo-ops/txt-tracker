@@ -10,7 +10,7 @@ import { Section, Chip, StatTile, Loading, ErrorBox } from './ui'
 const METRICS = [
   { id: 'inscriptions', label: 'Inscriptions' },
   // Les mêmes personnes sont actives plusieurs semaines : on affiche une moyenne, pas une somme.
-  { id: 'actifs', label: 'Utilisateurs actifs', hint: 'mesure, séance ou message dans la semaine', average: true },
+  { id: 'actifs', label: 'Utilisateurs actifs', hint: 'joueurs et staff : saisie, message ou calendrier dans la semaine', average: true },
   { id: 'mesures', label: 'Mesures saisies' },
   { id: 'seances', label: 'Séances réalisées' },
   { id: 'evenements', label: 'Événements au calendrier' },

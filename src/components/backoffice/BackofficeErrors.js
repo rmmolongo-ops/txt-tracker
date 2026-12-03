@@ -3,6 +3,8 @@ import { supabase } from '../../lib/supabase'
 import { C } from '../../lib/constants'
 import { Section, Chip, formatDate, Loading, ErrorBox } from './ui'
 
+const LIMIT = 300
+
 const SOURCES = { ecran: 'Écran', 'window.error': 'Action', promesse: 'Requête', inconnu: 'Inconnue' }
 
 // Journal des erreurs de l'appli (table client_errors) : filtres, détail, suppression.
@@ -10,16 +12,18 @@ export default function BackofficeErrors() {
   const [errors, setErrors] = useState(null)
   const [names, setNames] = useState({})
   const [loadError, setLoadError] = useState(null)
+  const [total, setTotal] = useState(null) // nombre réel en base : la liste n'en charge que LIMIT
   const [source, setSource] = useState('toutes')
   const [confirmClear, setConfirmClear] = useState(false)
 
   useEffect(() => {
     Promise.all([
-      supabase.from('client_errors').select('*').order('created_at', { ascending: false }).limit(300),
+      supabase.from('client_errors').select('*', { count: 'exact' }).order('created_at', { ascending: false }).limit(LIMIT),
       supabase.rpc('backoffice_users'),
     ]).then(([e, u]) => {
       if (e.error) { setLoadError(e.error.message); return }
       setErrors(e.data || [])
+      setTotal(e.count ?? (e.data || []).length)
       const map = {}
       ;(u.data || []).forEach(x => { map[x.user_id] = `${x.prenom || ''} ${x.nom || ''}`.trim() || x.email })
       setNames(map)
@@ -30,13 +34,13 @@ export default function BackofficeErrors() {
 
   const removeOne = async (id) => {
     const { error } = await supabase.from('client_errors').delete().eq('id', id)
-    if (!error) setErrors(prev => prev.filter(e => e.id !== id))
+    if (!error) { setErrors(prev => prev.filter(e => e.id !== id)); setTotal(t => Math.max((t || 1) - 1, 0)) }
   }
 
   const clearAll = async () => {
     const { error } = await supabase.from('client_errors').delete().not('id', 'is', null)
     setConfirmClear(false)
-    if (!error) setErrors([])
+    if (!error) { setErrors([]); setTotal(0) }
   }
 
   if (loadError) return <ErrorBox message={loadError} />
@@ -45,7 +49,7 @@ export default function BackofficeErrors() {
   const sources = [...new Set(errors.map(e => e.source || 'inconnu'))]
 
   return (
-    <Section title={`Erreurs de l'appli (${errors.length})`}
+    <Section title={`Erreurs de l'appli (${total ?? errors.length})`}
       actions={errors.length > 0 && (confirmClear ? (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
           Tout effacer ?
@@ -55,7 +59,10 @@ export default function BackofficeErrors() {
       ) : (
         <button onClick={() => setConfirmClear(true)} style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid ' + C.border, background: 'transparent', color: C.muted, fontSize: 13, cursor: 'pointer' }}>Tout effacer</button>
       ))}>
-      <div style={{ fontSize: 12, color: C.muted, marginBottom: 10 }}>Les erreurs de plus de 90 jours sont effacées automatiquement chaque nuit.</div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 10 }}>
+        Les erreurs de plus de 90 jours sont effacées automatiquement chaque nuit.
+        {total > errors.length && <> Seules les {errors.length} plus récentes sont affichées ; les filtres portent sur elles.</>}
+      </div>
       {errors.length === 0 ? (
         <div style={{ background: C.card, border: '1px solid ' + C.border, borderRadius: 12, padding: 20, color: C.muted, fontSize: 14 }}>
           Aucune erreur enregistrée. Les plantages des utilisateurs connectés apparaîtront ici.
