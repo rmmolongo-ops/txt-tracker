@@ -32,7 +32,7 @@ export default function BackofficeOverview() {
       {totaux && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, marginBottom: 24 }}>
           <StatTile label="Comptes" value={totaux.comptes} hint={totaux.non_confirmes + ' email(s) non confirmé(s)'} />
-          <StatTile label="Actifs (30 j)" value={totaux.actifs_30j} hint="mesure, séance ou message" />
+          <StatTile label="Actifs (30 j)" value={totaux.actifs_30j} hint="joueurs et staff : saisie, message ou calendrier" />
           <StatTile label="Clubs" value={totaux.clubs} />
           <StatTile label="Équipes" value={totaux.equipes} />
           <StatTile label="Joueurs sans compte" value={totaux.sans_compte} />
